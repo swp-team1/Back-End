@@ -1,0 +1,49 @@
+package fpt.sportcentermanagement.modules.training.entity;
+
+import fpt.sportcentermanagement.common.audit.BaseAuditableEntity;
+import jakarta.persistence.Column;
+import jakarta.persistence.Entity;
+import jakarta.persistence.FetchType;
+import jakarta.persistence.ForeignKey;
+import jakarta.persistence.Index;
+import jakarta.persistence.JoinColumn;
+import jakarta.persistence.ManyToOne;
+import jakarta.persistence.Table;
+import lombok.Getter;
+import lombok.NoArgsConstructor;
+import lombok.Setter;
+
+import java.time.LocalDate;
+
+/**
+ * Specific workout task or assignment belonging to a training plan.
+ */
+@Getter
+@Setter
+@NoArgsConstructor
+@Entity
+@Table(
+        name = "training_plan_assignments",
+        indexes = {
+                @Index(name = "idx_training_plan_assignments_plan_id", columnList = "training_plan_id")
+        }
+)
+public class TrainingPlanAssignment extends BaseAuditableEntity {
+
+    @ManyToOne(fetch = FetchType.LAZY, optional = false)
+    @JoinColumn(
+            name = "training_plan_id",
+            nullable = false,
+            foreignKey = @ForeignKey(name = "fk_training_plan_assignments_plan")
+    )
+    private TrainingPlan trainingPlan;
+
+    @Column(name = "title", nullable = false, length = 200)
+    private String title;
+
+    @Column(name = "description", columnDefinition = "TEXT")
+    private String description;
+
+    @Column(name = "due_date")
+    private LocalDate dueDate;
+}

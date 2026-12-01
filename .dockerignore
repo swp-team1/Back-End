@@ -1,0 +1,15 @@
+target/
+out/
+.idea/
+.vscode/
+.mvn/
+.git/
+.gitignore
+.env
+.env.*
+logs/
+*.log
+*.iml
+docs/
+README.md
+HELP.md
