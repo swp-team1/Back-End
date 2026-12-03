@@ -11,7 +11,7 @@ import org.springframework.context.annotation.Bean;
 import org.springframework.context.annotation.Configuration;
 
 /**
- * Configures OpenAPI 3 / Swagger UI metadata and JWT Bearer security scheme placeholder.
+ * Configures OpenAPI 3 / Swagger UI metadata and JWT Bearer authentication.
  */
 @Configuration
 public class OpenApiConfig {
@@ -23,7 +23,7 @@ public class OpenApiConfig {
         return new OpenAPI()
                 .info(new Info()
                         .title("Sports Center Management System API")
-                        .description("Backend REST API for Sports Center Management System (Phase 01 Foundation)")
+                        .description("REST API for Sports Center Management System")
                         .version("v1.0.0")
                         .contact(new Contact()
                                 .name("Sports Center Backend Team"))
@@ -36,6 +36,6 @@ public class OpenApiConfig {
                                 .type(SecurityScheme.Type.HTTP)
                                 .scheme("bearer")
                                 .bearerFormat("JWT")
-                                .description("Provide a valid JWT access token (enabled in Phase 03).")));
+                                .description("Provide a valid JWT access token from the login endpoint.")));
     }
 }

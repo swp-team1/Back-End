@@ -70,6 +70,12 @@ public class Payment extends BaseAuditableEntity {
     @Column(name = "provider_transaction_id", length = 150)
     private String providerTransactionId;
 
+    @Column(name = "provider_link_id", length = 150)
+    private String providerLinkId;
+
+    @Column(name = "checkout_url", length = 1000)
+    private String checkoutUrl;
+
     @Column(name = "idempotency_key", length = 150)
     private String idempotencyKey;
 
