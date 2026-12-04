@@ -8,8 +8,4 @@ import java.util.List;
 public interface DisciplineRepository extends JpaRepository<Discipline, Long> {
 
     List<Discipline> findByIsActiveTrue();
-
-    boolean existsByNameIgnoreCase(String name);
-
-    boolean existsByNameIgnoreCaseAndIdNot(String name, Long id);
 }

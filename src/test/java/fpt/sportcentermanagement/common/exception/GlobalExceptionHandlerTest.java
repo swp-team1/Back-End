@@ -1,7 +1,6 @@
 package fpt.sportcentermanagement.common.exception;
 
 import fpt.sportcentermanagement.config.CorsConfig;
-import fpt.sportcentermanagement.security.JwtConfig;
 import fpt.sportcentermanagement.security.SecurityConfig;
 import jakarta.validation.Valid;
 import jakarta.validation.constraints.Email;
@@ -30,8 +29,7 @@ import static org.springframework.test.web.servlet.result.MockMvcResultMatchers.
         GlobalExceptionHandlerTest.TestStubController.class,
         GlobalExceptionHandler.class,
         SecurityConfig.class,
-        CorsConfig.class,
-        JwtConfig.class
+        CorsConfig.class
 })
 @ActiveProfiles({"dev", "test"})
 class GlobalExceptionHandlerTest {

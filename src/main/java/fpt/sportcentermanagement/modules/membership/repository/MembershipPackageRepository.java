@@ -8,8 +8,4 @@ import java.util.List;
 public interface MembershipPackageRepository extends JpaRepository<MembershipPackage, Long> {
 
     List<MembershipPackage> findByIsActiveTrue();
-
-    boolean existsByNameIgnoreCase(String name);
-
-    boolean existsByNameIgnoreCaseAndIdNot(String name, Long id);
 }

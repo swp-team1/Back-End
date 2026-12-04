@@ -8,10 +8,4 @@ import java.util.List;
 public interface SportClassRepository extends JpaRepository<SportClass, Long> {
 
     List<SportClass> findByDisciplineIdAndIsActiveTrue(Long disciplineId);
-
-    List<SportClass> findByIsActiveTrue();
-
-    boolean existsByNameIgnoreCase(String name);
-
-    boolean existsByNameIgnoreCaseAndIdNot(String name, Long id);
 }
