@@ -1,0 +1,190 @@
+package fpt.sportcentermanagement.modules.booking.service;
+
+import fpt.sportcentermanagement.common.enums.BookingStatus;
+import fpt.sportcentermanagement.common.enums.ClassSessionStatus;
+import fpt.sportcentermanagement.common.enums.SubscriptionStatus;
+import fpt.sportcentermanagement.common.exception.BusinessException;
+import fpt.sportcentermanagement.common.exception.ResourceNotFoundException;
+import fpt.sportcentermanagement.modules.booking.dto.BookingResponse;
+import fpt.sportcentermanagement.modules.booking.dto.CreateBookingRequest;
+import fpt.sportcentermanagement.modules.booking.entity.ClassBooking;
+import fpt.sportcentermanagement.modules.booking.repository.ClassBookingRepository;
+import fpt.sportcentermanagement.modules.classmanagement.entity.ClassSession;
+import fpt.sportcentermanagement.modules.classmanagement.entity.SportClass;
+import fpt.sportcentermanagement.modules.classmanagement.repository.ClassSessionRepository;
+import fpt.sportcentermanagement.modules.subscription.entity.MemberSubscription;
+import fpt.sportcentermanagement.modules.subscription.repository.MemberSubscriptionRepository;
+import fpt.sportcentermanagement.modules.user.entity.User;
+import org.junit.jupiter.api.BeforeEach;
+import org.junit.jupiter.api.Test;
+import org.junit.jupiter.api.extension.ExtendWith;
+import org.mockito.Mock;
+import org.mockito.junit.jupiter.MockitoExtension;
+import org.springframework.http.HttpStatus;
+
+import java.time.LocalDate;
+import java.time.LocalTime;
+import java.util.Optional;
+
+import static org.assertj.core.api.Assertions.assertThat;
+import static org.assertj.core.api.Assertions.assertThatThrownBy;
+import static org.mockito.ArgumentMatchers.any;
+import static org.mockito.Mockito.never;
+import static org.mockito.Mockito.verify;
+import static org.mockito.Mockito.when;
+
+@ExtendWith(MockitoExtension.class)
+class BookingServiceTest {
+
+    private static final Long MEMBER_ID = 10L;
+    private static final Long SESSION_ID = 20L;
+    private static final Long SUBSCRIPTION_ID = 30L;
+
+    @Mock
+    private ClassBookingRepository bookingRepository;
+
+    @Mock
+    private ClassSessionRepository classSessionRepository;
+
+    @Mock
+    private MemberSubscriptionRepository subscriptionRepository;
+
+    private BookingService bookingService;
+    private ClassSession session;
+    private MemberSubscription subscription;
+
+    @BeforeEach
+    void setUp() {
+        bookingService = new BookingService(
+                bookingRepository,
+                classSessionRepository,
+                subscriptionRepository
+        );
+
+        User member = new User();
+        member.setId(MEMBER_ID);
+
+        SportClass sportClass = new SportClass();
+        sportClass.setName("Harness class");
+
+        session = new ClassSession();
+        session.setId(SESSION_ID);
+        session.setSportClass(sportClass);
+        session.setSessionDate(LocalDate.now().plusDays(2));
+        session.setStartTime(LocalTime.of(12, 0));
+        session.setEndTime(LocalTime.of(13, 0));
+        session.setStatus(ClassSessionStatus.SCHEDULED);
+        session.setCapacity(10);
+        session.setCurrentBookings(0);
+
+        subscription = new MemberSubscription();
+        subscription.setId(SUBSCRIPTION_ID);
+        subscription.setMember(member);
+        subscription.setStatus(SubscriptionStatus.ACTIVE);
+        subscription.setStartDate(LocalDate.now());
+        subscription.setEndDate(LocalDate.now().plusDays(30));
+        subscription.setRemainingSessions(2);
+
+        when(classSessionRepository.findByIdForUpdate(SESSION_ID)).thenReturn(Optional.of(session));
+        when(subscriptionRepository.findByIdForUpdate(SUBSCRIPTION_ID)).thenReturn(Optional.of(subscription));
+    }
+
+    @Test
+    void createsBookingAndConsumesOneCredit() {
+        when(bookingRepository.existsByClassSessionIdAndMemberIdAndStatusAndDeletedAtIsNull(
+                SESSION_ID,
+                MEMBER_ID,
+                BookingStatus.CONFIRMED
+        )).thenReturn(false);
+        when(bookingRepository.save(any(ClassBooking.class))).thenAnswer(invocation -> {
+            ClassBooking booking = invocation.getArgument(0);
+            booking.setId(40L);
+            return booking;
+        });
+
+        BookingResponse response = bookingService.createBooking(
+                MEMBER_ID,
+                new CreateBookingRequest(SESSION_ID, SUBSCRIPTION_ID)
+        );
+
+        assertThat(response.id()).isEqualTo(40L);
+        assertThat(response.status()).isEqualTo(BookingStatus.CONFIRMED);
+        assertThat(subscription.getRemainingSessions()).isEqualTo(1);
+        assertThat(session.getCurrentBookings()).isEqualTo(1);
+        verify(subscriptionRepository).save(subscription);
+        verify(classSessionRepository).save(session);
+    }
+
+    @Test
+    void rejectsDuplicateWithoutConsumingCreditOrCapacity() {
+        when(bookingRepository.existsByClassSessionIdAndMemberIdAndStatusAndDeletedAtIsNull(
+                SESSION_ID,
+                MEMBER_ID,
+                BookingStatus.CONFIRMED
+        )).thenReturn(true);
+
+        assertThatThrownBy(() -> bookingService.createBooking(
+                MEMBER_ID,
+                new CreateBookingRequest(SESSION_ID, SUBSCRIPTION_ID)
+        )).isInstanceOfSatisfying(BusinessException.class, exception ->
+                assertThat(exception.getStatus()).isEqualTo(HttpStatus.CONFLICT));
+
+        assertThat(subscription.getRemainingSessions()).isEqualTo(2);
+        assertThat(session.getCurrentBookings()).isZero();
+        verify(bookingRepository, never()).save(any(ClassBooking.class));
+    }
+
+    @Test
+    void rejectsFullSessionWithoutConsumingCredit() {
+        session.setCurrentBookings(10);
+        when(bookingRepository.existsByClassSessionIdAndMemberIdAndStatusAndDeletedAtIsNull(
+                SESSION_ID,
+                MEMBER_ID,
+                BookingStatus.CONFIRMED
+        )).thenReturn(false);
+
+        assertThatThrownBy(() -> bookingService.createBooking(
+                MEMBER_ID,
+                new CreateBookingRequest(SESSION_ID, SUBSCRIPTION_ID)
+        )).isInstanceOfSatisfying(BusinessException.class, exception ->
+                assertThat(exception.getStatus()).isEqualTo(HttpStatus.CONFLICT));
+
+        assertThat(subscription.getRemainingSessions()).isEqualTo(2);
+        verify(bookingRepository, never()).save(any(ClassBooking.class));
+    }
+
+    @Test
+    void rejectsSubscriptionOwnedByAnotherMember() {
+        User anotherMember = new User();
+        anotherMember.setId(99L);
+        subscription.setMember(anotherMember);
+
+        assertThatThrownBy(() -> bookingService.createBooking(
+                MEMBER_ID,
+                new CreateBookingRequest(SESSION_ID, SUBSCRIPTION_ID)
+        )).isInstanceOf(ResourceNotFoundException.class);
+
+        assertThat(subscription.getRemainingSessions()).isEqualTo(2);
+        verify(bookingRepository, never()).save(any(ClassBooking.class));
+    }
+
+    @Test
+    void rejectsSubscriptionWithoutRemainingCredits() {
+        subscription.setRemainingSessions(0);
+        when(bookingRepository.existsByClassSessionIdAndMemberIdAndStatusAndDeletedAtIsNull(
+                SESSION_ID,
+                MEMBER_ID,
+                BookingStatus.CONFIRMED
+        )).thenReturn(false);
+
+        assertThatThrownBy(() -> bookingService.createBooking(
+                MEMBER_ID,
+                new CreateBookingRequest(SESSION_ID, SUBSCRIPTION_ID)
+        )).isInstanceOfSatisfying(BusinessException.class, exception ->
+                assertThat(exception.getStatus()).isEqualTo(HttpStatus.CONFLICT));
+
+        assertThat(subscription.getRemainingSessions()).isZero();
+        assertThat(session.getCurrentBookings()).isZero();
+        verify(bookingRepository, never()).save(any(ClassBooking.class));
+    }
+}
