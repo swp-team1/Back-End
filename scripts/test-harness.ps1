@@ -68,7 +68,8 @@ try {
     Set-Location -LiteralPath $repositoryRoot
 
     if ($Suite -eq 'Unit') {
-        $env:TEST_DB_URL = ''
+        $env:TEST_DB_URL = 'jdbc:postgresql://127.0.0.1:1/unit-tests-disabled'
+        $env:DB_URL = $env:TEST_DB_URL
     } elseif ($SkipInfrastructureStartup) {
         $env:TEST_DB_URL = Get-ConfiguredValue 'TEST_DB_URL' ''
         if ($env:TEST_DB_URL -notmatch '^jdbc:postgresql://(localhost|127\.0\.0\.1):\d+/sports_center_test(?:\?.*)?$') {
@@ -84,8 +85,6 @@ try {
         if ($env:TEST_DB_URL -notmatch '^jdbc:postgresql://(localhost|127\.0\.0\.1):5433/sports_center_test(?:\?.*)?$') {
             throw 'Docker Compose exposes its dedicated test database at localhost:5433/sports_center_test; update TEST_DB_URL or use -SkipInfrastructureStartup for another local port.'
         }
-        $env:TEST_DB_USERNAME = Get-ConfiguredValue 'TEST_DB_USERNAME' 'postgres'
-        $env:TEST_DB_PASSWORD = Get-ConfiguredValue 'TEST_DB_PASSWORD' 'change_me_local_test_password'
 
         & $docker.Source compose --profile test up -d --wait postgres-test
         if ($LASTEXITCODE -ne 0) {
@@ -93,14 +92,25 @@ try {
         }
     }
 
+    if ($Suite -ne 'Unit') {
+        $env:TEST_DB_USERNAME = Get-ConfiguredValue 'TEST_DB_USERNAME' 'postgres'
+        $env:TEST_DB_PASSWORD = Get-ConfiguredValue 'TEST_DB_PASSWORD' 'change_me_local_test_password'
+        $env:DB_URL = $env:TEST_DB_URL
+        $env:DB_USERNAME = $env:TEST_DB_USERNAME
+        $env:DB_PASSWORD = $env:TEST_DB_PASSWORD
+    }
+
     $wrapperName = if ($env:OS -eq 'Windows_NT') { 'mvnw.cmd' } else { 'mvnw' }
     $mavenWrapper = Join-Path $repositoryRoot $wrapperName
     $mavenArguments = @('-B', 'test')
-    if ($Suite -eq 'Postgres') {
+    if ($Suite -eq 'Unit') {
+        $mavenArguments += '-Dtest=*Test,*Tests,!*Postgres*'
+    } elseif ($Suite -eq 'Postgres') {
         $integrationTests = @(
             'DatabaseIntegrityPostgresTest',
             'EntityMappingPostgresTest',
             'RepositoryCrudPostgresTest',
+            'AuthAndUserPostgresIntegrationTest',
             'AuthApiPostgresTest',
             'BookingApiPostgresTest'
         ) -join ','
