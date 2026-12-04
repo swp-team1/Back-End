@@ -1,0 +1,50 @@
+name: Backend test harness
+
+on:
+  push:
+  pull_request:
+
+permissions:
+  contents: read
+
+jobs:
+  verify:
+    runs-on: ubuntu-latest
+    timeout-minutes: 20
+    services:
+      postgres-test:
+        image: postgres:17
+        env:
+          POSTGRES_DB: sports_center_test
+          POSTGRES_USER: postgres
+          POSTGRES_PASSWORD: harness_test_password
+        ports:
+          - 5433:5432
+        options: >-
+          --health-cmd "pg_isready -U postgres -d sports_center_test"
+          --health-interval 10s
+          --health-timeout 5s
+          --health-retries 5
+    env:
+      TEST_DB_URL: jdbc:postgresql://localhost:5433/sports_center_test
+      TEST_DB_USERNAME: postgres
+      TEST_DB_PASSWORD: harness_test_password
+    steps:
+      - uses: actions/checkout@v4
+      - uses: actions/setup-java@v4
+        with:
+          distribution: temurin
+          java-version: '17'
+          cache: maven
+      - name: Run all test layers
+        shell: pwsh
+        run: ./scripts/test-harness.ps1 -Suite All -SkipInfrastructureStartup
+      - name: Upload JUnit XML and JSON reports
+        if: always()
+        uses: actions/upload-artifact@v4
+        with:
+          name: backend-test-reports
+          path: |
+            target/surefire-reports/*.xml
+            target/test-harness-report.json
+          if-no-files-found: warn
