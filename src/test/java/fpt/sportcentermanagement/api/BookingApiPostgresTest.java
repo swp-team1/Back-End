@@ -115,7 +115,11 @@ class BookingApiPostgresTest extends PostgresApiTestSupport {
         ).path("data");
 
         assertThat(bookingResponse.path("status").asText()).isEqualTo(BookingStatus.CONFIRMED.name());
-        assertThat(bookingRepository.existsByClassSessionIdAndMemberId(sessionId, member.getId())).isTrue();
+        assertThat(bookingRepository.existsByClassSessionIdAndMemberIdAndStatusAndDeletedAtIsNull(
+                sessionId,
+                member.getId(),
+                BookingStatus.CONFIRMED
+        )).isTrue();
         assertThat(subscriptionRepository.findById(subscriptionId)
                 .orElseThrow().getRemainingSessions()).isEqualTo(3);
 
@@ -136,7 +140,8 @@ class BookingApiPostgresTest extends PostgresApiTestSupport {
                 Map.of("classSessionId", sessionId, "subscriptionId", subscriptionId),
                 409
         );
-        assertThat(session.getCurrentBookings()).isEqualTo(1);
+        assertThat(classSessionRepository.findById(sessionId)
+                .orElseThrow().getCurrentBookings()).isEqualTo(1);
 
         exchange(
                 HttpMethod.POST,
