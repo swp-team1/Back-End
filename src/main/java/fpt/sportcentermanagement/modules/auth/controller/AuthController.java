@@ -8,7 +8,11 @@ import fpt.sportcentermanagement.modules.auth.dto.LogoutRequest;
 import fpt.sportcentermanagement.modules.auth.dto.RefreshTokenRequest;
 import fpt.sportcentermanagement.modules.auth.dto.RegisterRequest;
 import fpt.sportcentermanagement.modules.auth.dto.ResetPasswordRequest;
+import fpt.sportcentermanagement.modules.auth.dto.SendOtpRequest;
+import fpt.sportcentermanagement.modules.auth.dto.VerifyOtpRequest;
+import fpt.sportcentermanagement.modules.auth.dto.VerifyOtpResponse;
 import fpt.sportcentermanagement.modules.auth.service.AuthService;
+import fpt.sportcentermanagement.modules.auth.service.EmailOtpService;
 import io.swagger.v3.oas.annotations.Operation;
 import io.swagger.v3.oas.annotations.tags.Tag;
 import jakarta.validation.Valid;
@@ -28,9 +32,11 @@ import org.springframework.web.bind.annotation.RestController;
 public class AuthController {
 
     private final AuthService authService;
+    private final EmailOtpService emailOtpService;
 
-    public AuthController(AuthService authService) {
+    public AuthController(AuthService authService, EmailOtpService emailOtpService) {
         this.authService = authService;
+        this.emailOtpService = emailOtpService;
     }
 
     @PostMapping("/register")
@@ -75,5 +81,22 @@ public class AuthController {
     public ResponseEntity<ApiResponse<Void>> resetPassword(@Valid @RequestBody ResetPasswordRequest request) {
         authService.resetPassword(request);
         return ResponseEntity.ok(ApiResponse.success("Password reset successfully", null));
+    }
+
+    @PostMapping("/otp/send")
+    @Operation(summary = "Send a 6-digit OTP verification code to an active user's email")
+    public ResponseEntity<ApiResponse<Void>> sendOtp(@Valid @RequestBody SendOtpRequest request) {
+        emailOtpService.sendOtp(request);
+        return ResponseEntity.ok(ApiResponse.success(
+                "If an active account exists for that email, an OTP code has been sent",
+                null
+        ));
+    }
+
+    @PostMapping("/otp/verify")
+    @Operation(summary = "Verify a 6-digit email OTP code")
+    public ResponseEntity<ApiResponse<VerifyOtpResponse>> verifyOtp(@Valid @RequestBody VerifyOtpRequest request) {
+        VerifyOtpResponse response = emailOtpService.verifyOtp(request);
+        return ResponseEntity.ok(ApiResponse.success("OTP verified successfully", response));
     }
 }

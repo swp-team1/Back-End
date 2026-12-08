@@ -14,6 +14,7 @@ import fpt.sportcentermanagement.modules.classmanagement.entity.ClassSession;
 import fpt.sportcentermanagement.modules.classmanagement.repository.ClassSessionRepository;
 import fpt.sportcentermanagement.modules.subscription.entity.MemberSubscription;
 import fpt.sportcentermanagement.modules.subscription.repository.MemberSubscriptionRepository;
+import org.springframework.beans.factory.annotation.Value;
 import org.springframework.http.HttpStatus;
 import org.springframework.stereotype.Service;
 import org.springframework.transaction.annotation.Transactional;
@@ -27,19 +28,20 @@ import java.util.Objects;
 @Service
 public class BookingService {
 
-    private static final ZoneId CENTER_ZONE = ZoneId.of("Asia/Ho_Chi_Minh");
-
     private final ClassBookingRepository bookingRepository;
     private final ClassSessionRepository classSessionRepository;
     private final MemberSubscriptionRepository subscriptionRepository;
+    private final ZoneId centerZone;
 
     public BookingService(
             ClassBookingRepository bookingRepository,
             ClassSessionRepository classSessionRepository,
-            MemberSubscriptionRepository subscriptionRepository) {
+            MemberSubscriptionRepository subscriptionRepository,
+            @Value("${app.center.time-zone:Asia/Ho_Chi_Minh}") String centerTimeZone) {
         this.bookingRepository = bookingRepository;
         this.classSessionRepository = classSessionRepository;
         this.subscriptionRepository = subscriptionRepository;
+        this.centerZone = ZoneId.of(centerTimeZone);
     }
 
     @Transactional
@@ -58,9 +60,15 @@ public class BookingService {
         if (session.getStatus() != ClassSessionStatus.SCHEDULED) {
             throw new BusinessException(HttpStatus.CONFLICT, "Class session is not available for booking");
         }
+        if (session.getSportClass().isDeleted()
+                || !Boolean.TRUE.equals(session.getSportClass().getIsActive())
+                || session.getRoom().isDeleted()
+                || !Boolean.TRUE.equals(session.getRoom().getIsActive())) {
+            throw new BusinessException(HttpStatus.CONFLICT, "Class or room is not active");
+        }
 
         LocalDateTime sessionStart = LocalDateTime.of(session.getSessionDate(), session.getStartTime());
-        if (!sessionStart.isAfter(LocalDateTime.now(CENTER_ZONE))) {
+        if (!sessionStart.isAfter(LocalDateTime.now(centerZone))) {
             throw new BusinessException(HttpStatus.CONFLICT, "Class session has already started");
         }
         if (session.getSessionDate().isBefore(subscription.getStartDate())
@@ -94,7 +102,7 @@ public class BookingService {
         booking.setSubscription(subscription);
         booking.setCreatedBy(subscription.getMember());
         booking.setStatus(BookingStatus.CONFIRMED);
-        booking.setCreditStatus(BookingCreditStatus.DEDUCTED);
+        booking.setCreditStatus(remainingSessions != null ? BookingCreditStatus.DEDUCTED : BookingCreditStatus.NOT_APPLICABLE);
         booking.setBookedAt(Instant.now());
 
         subscriptionRepository.save(subscription);

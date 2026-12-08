@@ -1,12 +1,17 @@
 package fpt.sportcentermanagement.modules.auth.controller;
 
 import fpt.sportcentermanagement.common.enums.AccountStatus;
+import fpt.sportcentermanagement.common.enums.OtpPurpose;
 import fpt.sportcentermanagement.common.enums.UserRole;
 import fpt.sportcentermanagement.config.CorsConfig;
 import fpt.sportcentermanagement.modules.auth.dto.AuthResponse;
 import fpt.sportcentermanagement.modules.auth.dto.LoginRequest;
 import fpt.sportcentermanagement.modules.auth.dto.RegisterRequest;
+import fpt.sportcentermanagement.modules.auth.dto.SendOtpRequest;
+import fpt.sportcentermanagement.modules.auth.dto.VerifyOtpRequest;
+import fpt.sportcentermanagement.modules.auth.dto.VerifyOtpResponse;
 import fpt.sportcentermanagement.modules.auth.service.AuthService;
+import fpt.sportcentermanagement.modules.auth.service.EmailOtpService;
 import fpt.sportcentermanagement.modules.user.dto.UserSummaryResponse;
 import fpt.sportcentermanagement.security.JwtService;
 import fpt.sportcentermanagement.security.SecurityConfig;
@@ -20,6 +25,8 @@ import org.springframework.test.context.ActiveProfiles;
 import org.springframework.test.context.bean.override.mockito.MockitoBean;
 import org.springframework.test.web.servlet.MockMvc;
 import tools.jackson.databind.ObjectMapper;
+
+import java.time.Instant;
 
 import static org.mockito.ArgumentMatchers.any;
 import static org.mockito.Mockito.when;
@@ -36,6 +43,7 @@ class AuthControllerWebMvcTest {
     @Autowired private ObjectMapper objectMapper;
 
     @MockitoBean private AuthService authService;
+    @MockitoBean private EmailOtpService emailOtpService;
     @MockitoBean private JwtService jwtService;
     @MockitoBean private UserDetailsServiceImpl userDetailsService;
 
@@ -99,5 +107,34 @@ class AuthControllerWebMvcTest {
                 .andExpect(jsonPath("$.code").value(200))
                 .andExpect(jsonPath("$.data.tokenType").value("Bearer"))
                 .andExpect(jsonPath("$.data.user.role").value("COACH"));
+    }
+
+    @Test
+    void sendAndVerifyOtpEndpointsArePublicAndValidateFormat() throws Exception {
+        SendOtpRequest sendReq = new SendOtpRequest("member@example.com", OtpPurpose.EMAIL_VERIFICATION);
+        mockMvc.perform(post("/api/v1/auth/otp/send")
+                        .contentType(MediaType.APPLICATION_JSON)
+                        .content(objectMapper.writeValueAsString(sendReq)))
+                .andExpect(status().isOk())
+                .andExpect(jsonPath("$.code").value(200));
+
+        VerifyOtpResponse verifyResp = new VerifyOtpResponse(
+                "member@example.com", OtpPurpose.EMAIL_VERIFICATION, true, Instant.now()
+        );
+        when(emailOtpService.verifyOtp(any(VerifyOtpRequest.class))).thenReturn(verifyResp);
+
+        mockMvc.perform(post("/api/v1/auth/otp/verify")
+                        .contentType(MediaType.APPLICATION_JSON)
+                        .content(objectMapper.writeValueAsString(
+                                new VerifyOtpRequest("member@example.com", OtpPurpose.EMAIL_VERIFICATION, "123456"))))
+                .andExpect(status().isOk())
+                .andExpect(jsonPath("$.data.verified").value(true));
+
+        mockMvc.perform(post("/api/v1/auth/otp/verify")
+                        .contentType(MediaType.APPLICATION_JSON)
+                        .content(objectMapper.writeValueAsString(
+                                new VerifyOtpRequest("member@example.com", OtpPurpose.EMAIL_VERIFICATION, "12345"))))
+                .andExpect(status().isBadRequest())
+                .andExpect(jsonPath("$.code").value(400));
     }
 }

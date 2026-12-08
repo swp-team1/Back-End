@@ -1,6 +1,7 @@
 package fpt.sportcentermanagement.modules.auth.service;
 
 import fpt.sportcentermanagement.common.enums.AccountStatus;
+import fpt.sportcentermanagement.common.enums.OtpPurpose;
 import fpt.sportcentermanagement.common.enums.UserRole;
 import fpt.sportcentermanagement.common.exception.BusinessException;
 import fpt.sportcentermanagement.modules.auth.dto.AuthResponse;
@@ -12,6 +13,7 @@ import fpt.sportcentermanagement.modules.auth.dto.RegisterRequest;
 import fpt.sportcentermanagement.modules.auth.dto.ResetPasswordRequest;
 import fpt.sportcentermanagement.modules.auth.entity.PasswordResetToken;
 import fpt.sportcentermanagement.modules.auth.entity.RefreshToken;
+import fpt.sportcentermanagement.modules.auth.mail.EmailService;
 import fpt.sportcentermanagement.modules.auth.repository.PasswordResetTokenRepository;
 import fpt.sportcentermanagement.modules.auth.repository.RefreshTokenRepository;
 import fpt.sportcentermanagement.modules.user.entity.User;
@@ -44,6 +46,7 @@ class AuthServiceTest {
     @Mock private UserRepository userRepository;
     @Mock private RefreshTokenRepository refreshTokenRepository;
     @Mock private PasswordResetTokenRepository passwordResetTokenRepository;
+    @Mock private EmailService emailService;
 
     private PasswordEncoder passwordEncoder;
     private JwtService jwtService;
@@ -66,6 +69,7 @@ class AuthServiceTest {
                 passwordEncoder,
                 jwtService,
                 properties,
+                emailService,
                 false
         );
     }
@@ -194,6 +198,13 @@ class AuthServiceTest {
         authService.forgotPassword(new ForgotPasswordRequest(" RESET@Example.com "));
         verify(passwordResetTokenRepository).markAllUnusedAsUsedByUserId(eq(4L), any(Instant.class));
         verify(passwordResetTokenRepository).save(any(PasswordResetToken.class));
+        verify(emailService).sendOtpEmail(
+                eq("reset@example.com"),
+                eq("Test User"),
+                any(String.class),
+                eq(OtpPurpose.PASSWORD_RESET),
+                eq(15)
+        );
 
         String rawReset = "raw-reset-token";
         PasswordResetToken resetEntity = new PasswordResetToken();

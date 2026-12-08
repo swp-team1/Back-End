@@ -7,8 +7,11 @@ import fpt.sportcentermanagement.modules.subscription.entity.MemberSubscription;
 import fpt.sportcentermanagement.modules.subscription.repository.MemberSubscriptionRepository;
 import fpt.sportcentermanagement.modules.user.entity.User;
 import org.junit.jupiter.api.Test;
+import org.junit.jupiter.api.condition.EnabledIfEnvironmentVariable;
 import org.springframework.beans.factory.annotation.Autowired;
+import org.springframework.boot.test.context.SpringBootTest;
 import org.springframework.http.HttpMethod;
+import org.springframework.test.context.ActiveProfiles;
 import tools.jackson.databind.JsonNode;
 
 import java.time.LocalDate;
@@ -18,6 +21,12 @@ import java.util.UUID;
 
 import static org.assertj.core.api.Assertions.assertThat;
 
+@SpringBootTest(webEnvironment = SpringBootTest.WebEnvironment.RANDOM_PORT)
+@ActiveProfiles("pgtest")
+@EnabledIfEnvironmentVariable(
+        named = "TEST_DB_URL",
+        matches = "jdbc:postgresql://(localhost|127\\.0\\.0\\.1):\\d+/sports_center_test(?:\\?.*)?"
+)
 class MembershipSubscriptionApiPostgresTest extends PostgresApiTestSupport {
 
     @Autowired

@@ -1,6 +1,7 @@
 package fpt.sportcentermanagement.modules.auth.service;
 
 import fpt.sportcentermanagement.common.enums.AccountStatus;
+import fpt.sportcentermanagement.common.enums.OtpPurpose;
 import fpt.sportcentermanagement.common.enums.UserRole;
 import fpt.sportcentermanagement.common.exception.BusinessException;
 import fpt.sportcentermanagement.common.util.EmailUtils;
@@ -13,6 +14,7 @@ import fpt.sportcentermanagement.modules.auth.dto.RegisterRequest;
 import fpt.sportcentermanagement.modules.auth.dto.ResetPasswordRequest;
 import fpt.sportcentermanagement.modules.auth.entity.PasswordResetToken;
 import fpt.sportcentermanagement.modules.auth.entity.RefreshToken;
+import fpt.sportcentermanagement.modules.auth.mail.EmailService;
 import fpt.sportcentermanagement.modules.auth.repository.PasswordResetTokenRepository;
 import fpt.sportcentermanagement.modules.auth.repository.RefreshTokenRepository;
 import fpt.sportcentermanagement.modules.user.dto.UserSummaryResponse;
@@ -45,6 +47,7 @@ public class AuthService {
     private final PasswordEncoder passwordEncoder;
     private final JwtService jwtService;
     private final JwtProperties jwtProperties;
+    private final EmailService emailService;
     private final boolean logResetToken;
 
     public AuthService(
@@ -54,6 +57,7 @@ public class AuthService {
             PasswordEncoder passwordEncoder,
             JwtService jwtService,
             JwtProperties jwtProperties,
+            EmailService emailService,
             @Value("${app.auth.log-reset-token:false}") boolean logResetToken) {
         this.userRepository = userRepository;
         this.refreshTokenRepository = refreshTokenRepository;
@@ -61,6 +65,7 @@ public class AuthService {
         this.passwordEncoder = passwordEncoder;
         this.jwtService = jwtService;
         this.jwtProperties = jwtProperties;
+        this.emailService = emailService;
         this.logResetToken = logResetToken;
     }
 
@@ -165,8 +170,15 @@ public class AuthService {
                     resetToken.setTokenHash(jwtService.hashToken(rawToken));
                     resetToken.setExpiresAt(now.plusMillis(jwtProperties.passwordResetExpirationMs()));
                     passwordResetTokenRepository.save(resetToken);
+                    int expireMinutes = Math.max(1, (int) (jwtProperties.passwordResetExpirationMs() / 60_000L));
+                    emailService.sendOtpEmail(
+                            user.getEmail(),
+                            user.getFullName(),
+                            rawToken,
+                            OtpPurpose.PASSWORD_RESET,
+                            expireMinutes
+                    );
                     log.info("Issued password reset token for userId={}", user.getId());
-                    // shortcut: log raw reset token in dev until SMTP delivery is integrated; prod disables this flag
                     if (logResetToken) {
                         log.info("[DEV ONLY] Password reset token for userId={}: {}", user.getId(), rawToken);
                     }

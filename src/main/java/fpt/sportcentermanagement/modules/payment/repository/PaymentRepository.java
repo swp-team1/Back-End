@@ -27,6 +27,10 @@ public interface PaymentRepository extends JpaRepository<Payment, Long> {
     @Query("select payment from Payment payment where payment.id = :id")
     Optional<Payment> findByIdForUpdate(@Param("id") Long id);
 
+    @Lock(LockModeType.PESSIMISTIC_WRITE)
+    @Query("select payment from Payment payment where payment.transactionReference = :txRef")
+    Optional<Payment> findByTransactionReferenceForUpdate(@Param("txRef") String txRef);
+
     @Query("""
             select coalesce(sum(payment.amount), 0)
             from Payment payment

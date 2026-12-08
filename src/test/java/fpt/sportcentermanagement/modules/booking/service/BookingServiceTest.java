@@ -1,5 +1,6 @@
 package fpt.sportcentermanagement.modules.booking.service;
 
+import fpt.sportcentermanagement.common.enums.BookingCreditStatus;
 import fpt.sportcentermanagement.common.enums.BookingStatus;
 import fpt.sportcentermanagement.common.enums.ClassSessionStatus;
 import fpt.sportcentermanagement.common.enums.SubscriptionStatus;
@@ -12,12 +13,14 @@ import fpt.sportcentermanagement.modules.booking.repository.ClassBookingReposito
 import fpt.sportcentermanagement.modules.classmanagement.entity.ClassSession;
 import fpt.sportcentermanagement.modules.classmanagement.entity.SportClass;
 import fpt.sportcentermanagement.modules.classmanagement.repository.ClassSessionRepository;
+import fpt.sportcentermanagement.modules.facility.entity.Room;
 import fpt.sportcentermanagement.modules.subscription.entity.MemberSubscription;
 import fpt.sportcentermanagement.modules.subscription.repository.MemberSubscriptionRepository;
 import fpt.sportcentermanagement.modules.user.entity.User;
 import org.junit.jupiter.api.BeforeEach;
 import org.junit.jupiter.api.Test;
 import org.junit.jupiter.api.extension.ExtendWith;
+import org.mockito.ArgumentCaptor;
 import org.mockito.Mock;
 import org.mockito.junit.jupiter.MockitoExtension;
 import org.springframework.http.HttpStatus;
@@ -58,7 +61,8 @@ class BookingServiceTest {
         bookingService = new BookingService(
                 bookingRepository,
                 classSessionRepository,
-                subscriptionRepository
+                subscriptionRepository,
+                "Asia/Ho_Chi_Minh"
         );
 
         User member = new User();
@@ -66,10 +70,17 @@ class BookingServiceTest {
 
         SportClass sportClass = new SportClass();
         sportClass.setName("Harness class");
+        sportClass.setIsActive(true);
+
+        Room room = new Room();
+        room.setName("Studio A");
+        room.setCapacity(10);
+        room.setIsActive(true);
 
         session = new ClassSession();
         session.setId(SESSION_ID);
         session.setSportClass(sportClass);
+        session.setRoom(room);
         session.setSessionDate(LocalDate.now().plusDays(2));
         session.setStartTime(LocalTime.of(12, 0));
         session.setEndTime(LocalTime.of(13, 0));
@@ -186,5 +197,43 @@ class BookingServiceTest {
         assertThat(subscription.getRemainingSessions()).isZero();
         assertThat(session.getCurrentBookings()).isZero();
         verify(bookingRepository, never()).save(any(ClassBooking.class));
+    }
+
+    @Test
+    void setsNotApplicableCreditStatusForUnlimitedSubscription() {
+        subscription.setRemainingSessions(null);
+        when(bookingRepository.existsByClassSessionIdAndMemberIdAndStatusAndDeletedAtIsNull(
+                SESSION_ID, MEMBER_ID, BookingStatus.CONFIRMED
+        )).thenReturn(false);
+        when(bookingRepository.save(any(ClassBooking.class))).thenAnswer(invocation -> {
+            ClassBooking b = invocation.getArgument(0);
+            b.setId(41L);
+            return b;
+        });
+
+        bookingService.createBooking(MEMBER_ID, new CreateBookingRequest(SESSION_ID, SUBSCRIPTION_ID));
+
+        ArgumentCaptor<ClassBooking> captor = ArgumentCaptor.forClass(ClassBooking.class);
+        verify(bookingRepository).save(captor.capture());
+        assertThat(captor.getValue().getCreditStatus()).isEqualTo(BookingCreditStatus.NOT_APPLICABLE);
+    }
+
+    @Test
+    void rejectsInactiveSportClassOrPastSessionOrOutsideSubscriptionWindow() {
+        session.getSportClass().setIsActive(false);
+        assertThatThrownBy(() -> bookingService.createBooking(
+                MEMBER_ID, new CreateBookingRequest(SESSION_ID, SUBSCRIPTION_ID)))
+                .isInstanceOfSatisfying(BusinessException.class, e -> assertThat(e.getStatus()).isEqualTo(HttpStatus.CONFLICT));
+
+        session.getSportClass().setIsActive(true);
+        session.setSessionDate(LocalDate.now().minusDays(1));
+        assertThatThrownBy(() -> bookingService.createBooking(
+                MEMBER_ID, new CreateBookingRequest(SESSION_ID, SUBSCRIPTION_ID)))
+                .isInstanceOfSatisfying(BusinessException.class, e -> assertThat(e.getStatus()).isEqualTo(HttpStatus.CONFLICT));
+
+        session.setSessionDate(LocalDate.now().plusDays(45));
+        assertThatThrownBy(() -> bookingService.createBooking(
+                MEMBER_ID, new CreateBookingRequest(SESSION_ID, SUBSCRIPTION_ID)))
+                .isInstanceOfSatisfying(BusinessException.class, e -> assertThat(e.getStatus()).isEqualTo(HttpStatus.CONFLICT));
     }
 }
