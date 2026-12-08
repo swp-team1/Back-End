@@ -16,6 +16,7 @@ import fpt.sportcentermanagement.modules.payment.entity.Payment;
 import fpt.sportcentermanagement.modules.payment.repository.PaymentRepository;
 import fpt.sportcentermanagement.modules.subscription.entity.MemberSubscription;
 import fpt.sportcentermanagement.modules.subscription.repository.MemberSubscriptionRepository;
+import fpt.sportcentermanagement.modules.subscription.service.MemberSubscriptionService;
 import fpt.sportcentermanagement.modules.user.repository.UserRepository;
 import org.springframework.http.HttpStatus;
 import org.springframework.stereotype.Service;
@@ -23,8 +24,6 @@ import org.springframework.transaction.annotation.Transactional;
 
 import java.math.BigDecimal;
 import java.time.Instant;
-import java.time.LocalDate;
-import java.time.ZoneId;
 import java.util.Objects;
 
 @Service
@@ -36,7 +35,7 @@ public class PaymentTransactionService {
     private final PayosGateway payosGateway;
     private final InvoiceService invoiceService;
     private final NotificationService notificationService;
-    private final ZoneId centerZone;
+    private final MemberSubscriptionService memberSubscriptionService;
 
     public PaymentTransactionService(
             PaymentRepository paymentRepository,
@@ -45,15 +44,14 @@ public class PaymentTransactionService {
             PayosGateway payosGateway,
             InvoiceService invoiceService,
             NotificationService notificationService,
-            @org.springframework.beans.factory.annotation.Value("${app.center.time-zone:Asia/Ho_Chi_Minh}")
-            String centerTimeZone) {
+            MemberSubscriptionService memberSubscriptionService) {
         this.paymentRepository = paymentRepository;
         this.subscriptionRepository = subscriptionRepository;
         this.userRepository = userRepository;
         this.payosGateway = payosGateway;
         this.invoiceService = invoiceService;
         this.notificationService = notificationService;
-        this.centerZone = ZoneId.of(centerTimeZone);
+        this.memberSubscriptionService = memberSubscriptionService;
     }
 
     @Transactional
@@ -187,21 +185,18 @@ public class PaymentTransactionService {
     }
 
     private void completeSuccessfulPayment(Payment payment, MemberSubscription subscription) {
-        if (subscription.getStatus() == SubscriptionStatus.PENDING_PAYMENT) {
-            LocalDate activeFrom = LocalDate.now(centerZone);
-            subscription.setStatus(SubscriptionStatus.ACTIVE);
-            subscription.setStartDate(activeFrom);
-            subscription.setEndDate(activeFrom.plusDays(subscription.getDurationDaysAtPurchase() - 1L));
-            subscription.setRemainingSessions(subscription.getSessionLimitAtPurchase());
-            subscription.setActivatedAt(payment.getPaidAt());
-            subscriptionRepository.save(subscription);
-        }
+        SubscriptionStatus subscriptionStatus =
+                memberSubscriptionService.activateAfterSuccessfulPayment(subscription.getId(), payment.getPaidAt());
         invoiceService.issueForPaidPayment(payment);
+        String confirmation = subscriptionStatus == SubscriptionStatus.SCHEDULED
+                ? "Payment " + payment.getId() + " has been confirmed. Your subscription starts on "
+                        + subscription.getStartDate() + "."
+                : "Payment " + payment.getId() + " has been confirmed and your subscription is active.";
         notificationService.create(
                 subscription.getMember().getId(),
                 NotificationType.PAYMENT_CONFIRMED,
                 "Payment confirmed",
-                "Payment " + payment.getId() + " has been confirmed and your subscription is active."
+                confirmation
         );
     }
 

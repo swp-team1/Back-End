@@ -7,6 +7,7 @@ import org.springframework.context.annotation.Bean;
 import org.springframework.context.annotation.Configuration;
 import org.springframework.core.env.Environment;
 import org.springframework.core.env.Profiles;
+import org.springframework.http.HttpMethod;
 import org.springframework.http.HttpStatus;
 import org.springframework.http.MediaType;
 import org.springframework.security.authentication.AuthenticationManager;
@@ -95,7 +96,8 @@ public class SecurityConfig {
                                 writeErrorResponse(response, HttpStatus.FORBIDDEN, "Access denied")))
                 .authorizeHttpRequests(auth -> {
                     auth.requestMatchers(AUTH_PUBLIC_PATHS).permitAll();
-                    auth.requestMatchers(org.springframework.http.HttpMethod.POST, PAYMENT_WEBHOOK_PATHS).permitAll();
+                    auth.requestMatchers(HttpMethod.GET, "/api/v1/membership-packages").permitAll();
+                    auth.requestMatchers(HttpMethod.POST, PAYMENT_WEBHOOK_PATHS).permitAll();
                     auth.requestMatchers(ACTUATOR_PUBLIC_PATHS).permitAll();
                     if (isDevProfile) {
                         auth.requestMatchers(SWAGGER_DEV_PATHS).permitAll();

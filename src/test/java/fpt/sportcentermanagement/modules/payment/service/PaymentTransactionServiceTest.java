@@ -13,6 +13,7 @@ import fpt.sportcentermanagement.modules.payment.entity.Payment;
 import fpt.sportcentermanagement.modules.payment.repository.PaymentRepository;
 import fpt.sportcentermanagement.modules.subscription.entity.MemberSubscription;
 import fpt.sportcentermanagement.modules.subscription.repository.MemberSubscriptionRepository;
+import fpt.sportcentermanagement.modules.subscription.service.MemberSubscriptionService;
 import fpt.sportcentermanagement.modules.user.entity.User;
 import fpt.sportcentermanagement.modules.user.repository.UserRepository;
 import org.junit.jupiter.api.Test;
@@ -42,6 +43,7 @@ class PaymentTransactionServiceTest {
     private final PayosGateway payosGateway = mock(PayosGateway.class);
     private final InvoiceService invoiceService = mock(InvoiceService.class);
     private final NotificationService notificationService = mock(NotificationService.class);
+    private final MemberSubscriptionService memberSubscriptionService = mock(MemberSubscriptionService.class);
     private final PaymentTransactionService transactionService = new PaymentTransactionService(
             paymentRepository,
             subscriptionRepository,
@@ -49,7 +51,7 @@ class PaymentTransactionServiceTest {
             payosGateway,
             invoiceService,
             notificationService,
-            "Asia/Ho_Chi_Minh"
+            memberSubscriptionService
     );
 
     @Test
@@ -68,6 +70,13 @@ class PaymentTransactionServiceTest {
             payment.setUpdatedAt(Instant.now());
             return payment;
         });
+        when(memberSubscriptionService.activateAfterSuccessfulPayment(eq(21L), any(Instant.class)))
+                .thenAnswer(invocation -> {
+                    subscription.setStatus(SubscriptionStatus.ACTIVE);
+                    subscription.setRemainingSessions(5);
+                    subscription.setActivatedAt(invocation.getArgument(1));
+                    return SubscriptionStatus.ACTIVE;
+                });
         when(invoiceService.issueForPaidPayment(any())).thenReturn(
                 new InvoiceResponse(1L, 42L, 21L, "INV-000000000042", new BigDecimal("120000"), Instant.now())
         );
@@ -135,6 +144,13 @@ class PaymentTransactionServiceTest {
         when(payosGateway.verifyWebhook(webhook.data(), webhook.signature())).thenReturn(true);
         when(paymentRepository.findByIdForUpdate(42L)).thenReturn(Optional.of(payment));
         when(paymentRepository.save(any(Payment.class))).thenAnswer(invocation -> invocation.getArgument(0));
+        when(memberSubscriptionService.activateAfterSuccessfulPayment(eq(21L), any(Instant.class)))
+                .thenAnswer(invocation -> {
+                    subscription.setStatus(SubscriptionStatus.ACTIVE);
+                    subscription.setRemainingSessions(5);
+                    subscription.setActivatedAt(invocation.getArgument(1));
+                    return SubscriptionStatus.ACTIVE;
+                });
         when(invoiceService.issueForPaidPayment(any())).thenReturn(
                 new InvoiceResponse(1L, 42L, 21L, "INV-000000000042", new BigDecimal("120000"), Instant.now())
         );

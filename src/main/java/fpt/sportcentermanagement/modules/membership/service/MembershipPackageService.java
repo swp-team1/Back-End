@@ -1,0 +1,87 @@
+package fpt.sportcentermanagement.modules.membership.service;
+
+import fpt.sportcentermanagement.common.exception.BusinessException;
+import fpt.sportcentermanagement.common.exception.ResourceNotFoundException;
+import fpt.sportcentermanagement.modules.membership.dto.MembershipPackageRequest;
+import fpt.sportcentermanagement.modules.membership.dto.MembershipPackageResponse;
+import fpt.sportcentermanagement.modules.membership.entity.MembershipPackage;
+import fpt.sportcentermanagement.modules.membership.repository.MembershipPackageRepository;
+import org.springframework.http.HttpStatus;
+import org.springframework.stereotype.Service;
+import org.springframework.transaction.annotation.Transactional;
+
+import java.time.Instant;
+import java.util.List;
+
+@Service
+public class MembershipPackageService {
+
+    private final MembershipPackageRepository packageRepository;
+
+    public MembershipPackageService(MembershipPackageRepository packageRepository) {
+        this.packageRepository = packageRepository;
+    }
+
+    @Transactional(readOnly = true)
+    public List<MembershipPackageResponse> listActivePackages() {
+        return packageRepository.findByIsActiveTrueAndDeletedAtIsNullOrderByNameAsc().stream()
+                .map(MembershipPackageResponse::from)
+                .toList();
+    }
+
+    @Transactional(readOnly = true)
+    public List<MembershipPackageResponse> listPackagesForManager() {
+        return packageRepository.findByDeletedAtIsNullOrderByNameAsc().stream()
+                .map(MembershipPackageResponse::from)
+                .toList();
+    }
+
+    @Transactional
+    public MembershipPackageResponse create(MembershipPackageRequest request) {
+        String name = request.name().trim();
+        ensureUniqueName(name, null);
+        MembershipPackage membershipPackage = new MembershipPackage();
+        apply(membershipPackage, request, name);
+        return MembershipPackageResponse.from(packageRepository.save(membershipPackage));
+    }
+
+    @Transactional
+    public MembershipPackageResponse update(Long id, MembershipPackageRequest request) {
+        MembershipPackage membershipPackage = getNonDeletedPackage(id);
+        String name = request.name().trim();
+        ensureUniqueName(name, id);
+        apply(membershipPackage, request, name);
+        return MembershipPackageResponse.from(packageRepository.save(membershipPackage));
+    }
+
+    @Transactional
+    public void softDelete(Long id) {
+        MembershipPackage membershipPackage = getNonDeletedPackage(id);
+        membershipPackage.setIsActive(false);
+        membershipPackage.softDelete(Instant.now());
+        packageRepository.save(membershipPackage);
+    }
+
+    private MembershipPackage getNonDeletedPackage(Long id) {
+        return packageRepository.findByIdAndDeletedAtIsNull(id)
+                .orElseThrow(() -> new ResourceNotFoundException("Membership package", id));
+    }
+
+    private void ensureUniqueName(String name, Long excludedId) {
+        boolean alreadyExists = excludedId == null
+                ? packageRepository.existsByNameIgnoreCase(name)
+                : packageRepository.existsByNameIgnoreCaseAndIdNot(name, excludedId);
+        if (alreadyExists) {
+            throw new BusinessException(HttpStatus.CONFLICT, "A membership package with this name already exists");
+        }
+    }
+
+    private void apply(MembershipPackage membershipPackage, MembershipPackageRequest request, String name) {
+        membershipPackage.setName(name);
+        membershipPackage.setDescription(request.description());
+        membershipPackage.setPrice(request.price());
+        membershipPackage.setDurationDays(request.durationDays());
+        membershipPackage.setSessionLimit(request.sessionLimit());
+        membershipPackage.setIsActive(request.isActive());
+    }
+}

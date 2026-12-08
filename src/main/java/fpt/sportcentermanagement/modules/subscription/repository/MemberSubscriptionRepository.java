@@ -8,6 +8,8 @@ import org.springframework.data.jpa.repository.Lock;
 import org.springframework.data.jpa.repository.Query;
 import org.springframework.data.repository.query.Param;
 
+import java.time.LocalDate;
+import java.util.Collection;
 import java.util.List;
 import java.util.Optional;
 
@@ -16,6 +18,33 @@ public interface MemberSubscriptionRepository extends JpaRepository<MemberSubscr
     List<MemberSubscription> findByMemberId(Long memberId);
 
     List<MemberSubscription> findByMemberIdAndStatus(Long memberId, SubscriptionStatus status);
+
+    List<MemberSubscription> findByMemberIdAndStatusIn(
+            Long memberId,
+            Collection<SubscriptionStatus> statuses
+    );
+
+    boolean existsByMemberIdAndStatus(Long memberId, SubscriptionStatus status);
+
+    @Query("""
+            select subscription.id from MemberSubscription subscription
+            where subscription.status = :status
+              and subscription.startDate <= :date
+              and subscription.endDate >= :date
+            """)
+    List<Long> findIdsByStatusAndActiveOnDate(
+            @Param("status") SubscriptionStatus status,
+            @Param("date") LocalDate date
+    );
+
+    @Query("""
+            select subscription.id from MemberSubscription subscription
+            where subscription.status in :statuses and subscription.endDate < :date
+            """)
+    List<Long> findIdsByStatusInAndEndDateBefore(
+            @Param("statuses") Collection<SubscriptionStatus> statuses,
+            @Param("date") LocalDate date
+    );
 
     @Lock(LockModeType.PESSIMISTIC_WRITE)
     @Query("select subscription from MemberSubscription subscription where subscription.id = :id")

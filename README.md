@@ -140,8 +140,10 @@ The harness writes JUnit XML under `target/surefire-reports` and a JSON summary 
 
 ## 13. Payment, support, and reporting APIs
 
-- Members create a pending subscription with `POST /api/v1/subscriptions`, then start PayOS checkout with `POST /api/v1/payments/online/checkout` using an `idempotencyKey`. The signed webhook at `POST /api/v1/payments/payos/webhook` confirms payment; browser redirects do not activate subscriptions.
+- Anyone can list active packages at `GET /api/v1/membership-packages`. Center Managers can list all non-deleted packages at `GET /api/v1/membership-packages/manage`, create and update packages with `POST` / `PUT /api/v1/membership-packages[/{id}]`, and soft-delete with `DELETE /api/v1/membership-packages/{id}`.
+- Members create a pending subscription with `POST /api/v1/subscriptions`, then start PayOS checkout with `POST /api/v1/payments/online/checkout` using an `idempotencyKey`. To renew an active or expired subscription, use `POST /api/v1/subscriptions/{subscriptionId}/renew`; the new period starts after the latest unexpired active/scheduled period. Only one unpaid subscription per member is allowed at a time.
 - Center Managers and Receptionists record cash or bank-transfer payments at `POST /api/v1/payments/offline`. Both successful online and offline payments activate the subscription and issue one invoice in the same database transaction.
+- A paid renewal for a future period is marked `SCHEDULED` until its start date. The daily job controlled by `SUBSCRIPTION_EXPIRY_CRON` activates scheduled periods and marks subscriptions `EXPIRED` after their end date, notifying members for both transitions.
 - Members read payments and invoices under `/api/v1/payments/me` and `/api/v1/invoices/me`.
 - Members create support tickets at `/api/v1/support-requests`; staff list and transition them through `OPEN`, `IN_PROGRESS`, `RESOLVED`, and `CLOSED`. Resolving a ticket requires a resolution note.
 - In-app notifications are available at `/api/v1/notifications/me`; users can mark one or all as read.
