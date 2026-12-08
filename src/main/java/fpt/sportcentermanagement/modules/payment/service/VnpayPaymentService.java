@@ -1,0 +1,231 @@
+package fpt.sportcentermanagement.modules.payment.service;
+
+import fpt.sportcentermanagement.common.enums.NotificationType;
+import fpt.sportcentermanagement.common.enums.PaymentMethod;
+import fpt.sportcentermanagement.common.enums.PaymentStatus;
+import fpt.sportcentermanagement.common.enums.SubscriptionStatus;
+import fpt.sportcentermanagement.common.exception.BusinessException;
+import fpt.sportcentermanagement.common.exception.ResourceNotFoundException;
+import fpt.sportcentermanagement.modules.invoice.service.InvoiceService;
+import fpt.sportcentermanagement.modules.notification.service.NotificationService;
+import fpt.sportcentermanagement.modules.payment.dto.CreateOnlineCheckoutRequest;
+import fpt.sportcentermanagement.modules.payment.dto.PaymentResponse;
+import fpt.sportcentermanagement.modules.payment.dto.VnpayIpnResponse;
+import fpt.sportcentermanagement.modules.payment.entity.Payment;
+import fpt.sportcentermanagement.modules.payment.repository.PaymentRepository;
+import fpt.sportcentermanagement.modules.payment.vnpay.VnpayService;
+import fpt.sportcentermanagement.modules.subscription.entity.MemberSubscription;
+import fpt.sportcentermanagement.modules.subscription.repository.MemberSubscriptionRepository;
+import fpt.sportcentermanagement.modules.subscription.service.MemberSubscriptionService;
+import fpt.sportcentermanagement.modules.user.repository.UserRepository;
+import org.slf4j.Logger;
+import org.slf4j.LoggerFactory;
+import org.springframework.http.HttpStatus;
+import org.springframework.stereotype.Service;
+import org.springframework.transaction.annotation.Transactional;
+
+import java.math.BigDecimal;
+import java.time.Instant;
+import java.util.Locale;
+import java.util.Map;
+import java.util.Objects;
+import java.util.UUID;
+
+/**
+ * Handles idempotent VNPAY Sandbox checkout creation and HMAC-SHA512 IPN/Return callbacks.
+ */
+@Service
+public class VnpayPaymentService {
+
+    private static final Logger log = LoggerFactory.getLogger(VnpayPaymentService.class);
+
+    private final PaymentRepository paymentRepository;
+    private final MemberSubscriptionRepository subscriptionRepository;
+    private final UserRepository userRepository;
+    private final VnpayService vnpayService;
+    private final MemberSubscriptionService memberSubscriptionService;
+    private final InvoiceService invoiceService;
+    private final NotificationService notificationService;
+
+    public VnpayPaymentService(
+            PaymentRepository paymentRepository,
+            MemberSubscriptionRepository subscriptionRepository,
+            UserRepository userRepository,
+            VnpayService vnpayService,
+            MemberSubscriptionService memberSubscriptionService,
+            InvoiceService invoiceService,
+            NotificationService notificationService) {
+        this.paymentRepository = paymentRepository;
+        this.subscriptionRepository = subscriptionRepository;
+        this.userRepository = userRepository;
+        this.vnpayService = vnpayService;
+        this.memberSubscriptionService = memberSubscriptionService;
+        this.invoiceService = invoiceService;
+        this.notificationService = notificationService;
+    }
+
+    @Transactional
+    public PaymentResponse createCheckout(Long memberId, CreateOnlineCheckoutRequest request, String clientIp) {
+        Payment existing = paymentRepository.findByIdempotencyKey(request.idempotencyKey()).orElse(null);
+        if (existing != null) {
+            validateReplay(existing, memberId, request.subscriptionId());
+            return PaymentResponse.from(existing);
+        }
+
+        MemberSubscription subscription = subscriptionRepository.findByIdForUpdate(request.subscriptionId())
+                .orElseThrow(() -> new ResourceNotFoundException("Subscription", request.subscriptionId()));
+        if (!Objects.equals(subscription.getMember().getId(), memberId)) {
+            throw new ResourceNotFoundException("Subscription", request.subscriptionId());
+        }
+        if (subscription.getStatus() != SubscriptionStatus.PENDING_PAYMENT) {
+            throw new BusinessException(HttpStatus.CONFLICT, "Subscription is not awaiting payment");
+        }
+        if (paymentRepository.existsBySubscriptionIdAndStatus(subscription.getId(), PaymentStatus.PENDING)) {
+            throw new BusinessException(HttpStatus.CONFLICT, "A pending payment already exists for this subscription");
+        }
+
+        var member = userRepository.findByIdAndDeletedAtIsNull(memberId)
+                .orElseThrow(() -> new ResourceNotFoundException("User", memberId));
+
+        Payment payment = new Payment();
+        payment.setSubscription(subscription);
+        payment.setAmount(subscription.getPriceAtPurchase());
+        payment.setMethod(PaymentMethod.ONLINE);
+        payment.setStatus(PaymentStatus.PENDING);
+        payment.setIdempotencyKey(request.idempotencyKey());
+        payment.setCreatedBy(member);
+        payment.setTransactionReference(generateTxnRef());
+
+        String checkoutUrl = vnpayService.buildPaymentUrl(
+                payment,
+                "Thanh toan goi tap #" + subscription.getId(),
+                clientIp
+        );
+        payment.setCheckoutUrl(checkoutUrl);
+        payment = paymentRepository.saveAndFlush(payment);
+
+        log.info("Created VNPAY checkout paymentId={} txRef={}", payment.getId(), payment.getTransactionReference());
+        return PaymentResponse.from(payment);
+    }
+
+    @Transactional
+    public VnpayIpnResponse processIpn(Map<String, String> params) {
+        if (!vnpayService.verifySignature(params)) {
+            log.warn("Rejected VNPAY IPN due to invalid checksum");
+            return new VnpayIpnResponse("97", "Invalid Checksum");
+        }
+
+        String txnRef = params.get("vnp_TxnRef");
+        if (txnRef == null || txnRef.isBlank()) {
+            return new VnpayIpnResponse("01", "Order not Found");
+        }
+
+        Payment payment = paymentRepository.findByTransactionReferenceForUpdate(txnRef).orElse(null);
+        if (payment == null) {
+            return new VnpayIpnResponse("01", "Order not Found");
+        }
+
+        if (!isMatchingAmount(payment, params.get("vnp_Amount"))) {
+            return new VnpayIpnResponse("04", "Invalid Amount");
+        }
+        if (payment.getStatus() == PaymentStatus.PAID) {
+            return new VnpayIpnResponse("02", "Order already confirmed");
+        }
+
+        if ("00".equals(params.get("vnp_ResponseCode")) && "00".equals(params.get("vnp_TransactionStatus"))) {
+            completePaidPayment(payment);
+            log.info("VNPAY IPN confirmed paymentId={} txRef={}", payment.getId(), txnRef);
+        } else {
+            markPaymentFailed(payment);
+            log.info("VNPAY IPN marked paymentId={} txRef={} as FAILED", payment.getId(), txnRef);
+        }
+
+        return new VnpayIpnResponse("00", "Confirm Success");
+    }
+
+    @Transactional
+    public PaymentResponse processReturn(Map<String, String> params) {
+        if (!vnpayService.verifySignature(params)) {
+            throw new BusinessException(HttpStatus.BAD_REQUEST, "Invalid VNPAY signature");
+        }
+
+        String txnRef = params.get("vnp_TxnRef");
+        Payment payment = paymentRepository.findByTransactionReferenceForUpdate(txnRef)
+                .orElseThrow(() -> new ResourceNotFoundException("Payment", txnRef));
+
+        if (!isMatchingAmount(payment, params.get("vnp_Amount"))) {
+            throw new BusinessException(HttpStatus.BAD_REQUEST, "VNPAY payment amount does not match the order");
+        }
+
+        if (payment.getStatus() == PaymentStatus.PENDING) {
+            if ("00".equals(params.get("vnp_ResponseCode")) && "00".equals(params.get("vnp_TransactionStatus"))) {
+                completePaidPayment(payment);
+            } else {
+                markPaymentFailed(payment);
+            }
+        }
+
+        return PaymentResponse.from(payment);
+    }
+
+    private void completePaidPayment(Payment payment) {
+        payment.setStatus(PaymentStatus.PAID);
+        payment.setPaidAt(Instant.now());
+        paymentRepository.save(payment);
+
+        MemberSubscription subscription = payment.getSubscription();
+        SubscriptionStatus status =
+                memberSubscriptionService.activateAfterSuccessfulPayment(subscription.getId(), payment.getPaidAt());
+        invoiceService.issueForPaidPayment(payment);
+
+        String confirmation = status == SubscriptionStatus.SCHEDULED
+                ? "Payment " + payment.getId() + " has been confirmed. Your subscription starts on "
+                        + subscription.getStartDate() + "."
+                : "Payment " + payment.getId() + " has been confirmed and your subscription is active.";
+        notificationService.create(
+                subscription.getMember().getId(),
+                NotificationType.PAYMENT_CONFIRMED,
+                "Payment confirmed",
+                confirmation
+        );
+    }
+
+    private void markPaymentFailed(Payment payment) {
+        payment.setStatus(PaymentStatus.FAILED);
+        paymentRepository.save(payment);
+        notificationService.create(
+                payment.getSubscription().getMember().getId(),
+                NotificationType.PAYMENT_FAILED,
+                "Payment was not completed",
+                "Your VNPAY payment for subscription " + payment.getSubscription().getId()
+                        + " was not completed."
+        );
+    }
+
+    private boolean isMatchingAmount(Payment payment, String rawVnpAmount) {
+        if (rawVnpAmount == null || rawVnpAmount.isBlank()) {
+            return false;
+        }
+        try {
+            long expected = payment.getAmount().multiply(BigDecimal.valueOf(100)).longValueExact();
+            long actual = Long.parseLong(rawVnpAmount.trim());
+            return expected == actual;
+        } catch (NumberFormatException | ArithmeticException ex) {
+            return false;
+        }
+    }
+
+    private void validateReplay(Payment payment, Long memberId, Long subscriptionId) {
+        boolean same = payment.getSubscription().getId().equals(subscriptionId)
+                && payment.getMethod() == PaymentMethod.ONLINE
+                && payment.getSubscription().getMember().getId().equals(memberId);
+        if (!same) {
+            throw new BusinessException(HttpStatus.CONFLICT, "Idempotency key was already used for another request");
+        }
+    }
+
+    private String generateTxnRef() {
+        return "VNP" + Instant.now().toEpochMilli()
+                + UUID.randomUUID().toString().replace("-", "").substring(0, 8).toUpperCase(Locale.ROOT);
+    }
+}

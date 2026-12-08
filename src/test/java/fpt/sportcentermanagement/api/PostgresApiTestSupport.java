@@ -99,7 +99,7 @@ abstract class PostgresApiTestSupport {
                 Map.of("email", email, "password", PASSWORD, "fullName", "Harness Member"),
                 201
         );
-        return response.path("data").path("id").asText();
+        return response.path("data").path("user").path("id").asText();
     }
 
     protected String login(String email, String password) throws Exception {

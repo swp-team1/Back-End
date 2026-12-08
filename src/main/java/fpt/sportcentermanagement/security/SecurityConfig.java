@@ -41,7 +41,9 @@ public class SecurityConfig {
             "/api/v1/auth/refresh",
             "/api/v1/auth/logout",
             "/api/v1/auth/forgot-password",
-            "/api/v1/auth/reset-password"
+            "/api/v1/auth/reset-password",
+            "/api/v1/auth/otp/send",
+            "/api/v1/auth/otp/verify"
     };
 
     private static final String[] ACTUATOR_PUBLIC_PATHS = {
@@ -52,6 +54,11 @@ public class SecurityConfig {
 
     private static final String[] PAYMENT_WEBHOOK_PATHS = {
             "/api/v1/payments/payos/webhook"
+    };
+
+    private static final String[] VNPAY_CALLBACK_PATHS = {
+            "/api/v1/payments/vnpay/ipn",
+            "/api/v1/payments/vnpay/return"
     };
 
     private static final String[] SWAGGER_DEV_PATHS = {
@@ -98,6 +105,7 @@ public class SecurityConfig {
                     auth.requestMatchers(AUTH_PUBLIC_PATHS).permitAll();
                     auth.requestMatchers(HttpMethod.GET, "/api/v1/membership-packages").permitAll();
                     auth.requestMatchers(HttpMethod.POST, PAYMENT_WEBHOOK_PATHS).permitAll();
+                    auth.requestMatchers(HttpMethod.GET, VNPAY_CALLBACK_PATHS).permitAll();
                     auth.requestMatchers(ACTUATOR_PUBLIC_PATHS).permitAll();
                     if (isDevProfile) {
                         auth.requestMatchers(SWAGGER_DEV_PATHS).permitAll();

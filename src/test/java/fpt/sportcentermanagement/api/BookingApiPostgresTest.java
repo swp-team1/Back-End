@@ -101,6 +101,7 @@ class BookingApiPostgresTest extends PostgresApiTestSupport {
         session.setSessionDate(sessionDate);
         session.setStartTime(LocalTime.of(12, 0));
         session.setEndTime(LocalTime.of(13, 0));
+        session.setCapacity(10);
         session.setStatus(ClassSessionStatus.SCHEDULED);
         session = classSessionRepository.saveAndFlush(session);
 
