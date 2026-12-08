@@ -63,6 +63,12 @@ public class SupportRequest extends BaseSoftDeletableEntity {
     @Column(name = "description", nullable = false, columnDefinition = "TEXT")
     private String description;
 
+    @Column(name = "category", length = 50)
+    private String category = "GENERAL";
+
+    @Column(name = "priority", length = 20)
+    private String priority = "MEDIUM";
+
     @Enumerated(EnumType.STRING)
     @Column(name = "status", nullable = false, length = 30)
     private SupportRequestStatus status = SupportRequestStatus.OPEN;

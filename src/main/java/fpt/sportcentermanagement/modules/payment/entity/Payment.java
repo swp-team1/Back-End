@@ -94,4 +94,13 @@ public class Payment extends BaseAuditableEntity {
 
     @Column(name = "paid_at")
     private Instant paidAt;
+
+    @Column(name = "expires_at")
+    private Instant expiresAt;
+
+    @Column(name = "cancelled_at")
+    private Instant cancelledAt;
+
+    @Column(name = "failure_reason", length = 500)
+    private String failureReason;
 }

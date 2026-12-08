@@ -2,6 +2,7 @@ package fpt.sportcentermanagement.modules.subscription.service;
 
 import fpt.sportcentermanagement.common.enums.NotificationType;
 import fpt.sportcentermanagement.common.enums.SubscriptionStatus;
+import fpt.sportcentermanagement.common.enums.UserRole;
 import fpt.sportcentermanagement.common.exception.BusinessException;
 import fpt.sportcentermanagement.common.exception.ResourceNotFoundException;
 import fpt.sportcentermanagement.modules.membership.entity.MembershipPackage;
@@ -58,6 +59,17 @@ public class MemberSubscriptionService {
     }
 
     @Transactional
+    public SubscriptionResponse createPendingSubscriptionForMemberByStaff(
+            Long memberId, CreateSubscriptionRequest request) {
+        User member = lockMember(memberId);
+        if (member.getRole() != UserRole.MEMBER) {
+            throw new BusinessException(HttpStatus.BAD_REQUEST, "Target user must have MEMBER role");
+        }
+        MembershipPackage membershipPackage = getAvailablePackage(request.membershipPackageId());
+        return createPendingForMember(member, membershipPackage);
+    }
+
+    @Transactional
     public SubscriptionResponse renewSubscription(Long memberId, Long subscriptionId) {
         var member = lockMember(memberId);
         MemberSubscription current = subscriptionRepository.findByIdForUpdate(subscriptionId)
@@ -65,6 +77,21 @@ public class MemberSubscriptionService {
         if (!current.getMember().getId().equals(memberId)) {
             throw new ResourceNotFoundException("Subscription", subscriptionId);
         }
+        return renewLockedSubscription(member, current);
+    }
+
+    @Transactional
+    public SubscriptionResponse renewSubscriptionByStaff(Long subscriptionId, Long expectedMemberId) {
+        MemberSubscription current = subscriptionRepository.findByIdForUpdate(subscriptionId)
+                .orElseThrow(() -> new ResourceNotFoundException("Subscription", subscriptionId));
+        if (expectedMemberId != null && !current.getMember().getId().equals(expectedMemberId)) {
+            throw new ResourceNotFoundException("Subscription", subscriptionId);
+        }
+        User member = lockMember(current.getMember().getId());
+        return renewLockedSubscription(member, current);
+    }
+
+    private SubscriptionResponse renewLockedSubscription(User member, MemberSubscription current) {
         if (current.getStatus() != SubscriptionStatus.ACTIVE
                 && current.getStatus() != SubscriptionStatus.SCHEDULED
                 && current.getStatus() != SubscriptionStatus.EXPIRED) {
@@ -75,6 +102,13 @@ public class MemberSubscriptionService {
         }
         MembershipPackage membershipPackage = getAvailablePackage(current.getMembershipPackage().getId());
         return createPendingForMember(member, membershipPackage);
+    }
+
+    @Transactional(readOnly = true)
+    public List<SubscriptionResponse> listForMemberByStaff(Long memberId) {
+        userRepository.findByIdAndDeletedAtIsNull(memberId)
+                .orElseThrow(() -> new ResourceNotFoundException("User", memberId));
+        return listForMember(memberId);
     }
 
     @Transactional(readOnly = true)

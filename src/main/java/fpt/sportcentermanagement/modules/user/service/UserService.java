@@ -123,7 +123,8 @@ public class UserService {
                 String pattern = "%" + keyword.trim().toLowerCase(Locale.ROOT) + "%";
                 predicates.add(cb.or(
                         cb.like(cb.lower(root.get("fullName")), pattern),
-                        cb.like(cb.lower(root.get("email")), pattern)
+                        cb.like(cb.lower(root.get("email")), pattern),
+                        cb.like(cb.lower(root.get("phone")), pattern)
                 ));
             }
             return cb.and(predicates.toArray(Predicate[]::new));
@@ -146,6 +147,9 @@ public class UserService {
         }
 
         User actor = loadActiveUser(actorUserId);
+        if (actor.getRole() == UserRole.RECEPTIONIST && request.role() != UserRole.MEMBER) {
+            throw new BusinessException(HttpStatus.FORBIDDEN, "Receptionists can only create MEMBER accounts");
+        }
         User user = new User();
         user.setEmail(normalizedEmail);
         user.setPassword(passwordEncoder.encode(request.password()));

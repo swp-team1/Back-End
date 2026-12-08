@@ -34,6 +34,10 @@ public class VnpayService {
         this.properties = properties;
     }
 
+    public int expireMinutes() {
+        return properties.expireMinutes() > 0 ? properties.expireMinutes() : 15;
+    }
+
     public boolean isConfigured() {
         return properties.tmnCode() != null && !properties.tmnCode().isBlank()
                 && properties.hashSecret() != null && !properties.hashSecret().isBlank()

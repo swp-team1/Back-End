@@ -54,7 +54,29 @@ class SupportRequestServiceTest {
         assertThat(result.status()).isEqualTo(SupportRequestStatus.RESOLVED);
         assertThat(result.resolution()).isEqualTo("Updated the member account");
         assertThat(result.handledById()).isEqualTo(3L);
+        assertThat(result.assignedStaffId()).isEqualTo(3L);
+        assertThat(result.category()).isEqualTo("GENERAL");
+        assertThat(result.priority()).isEqualTo("MEDIUM");
         verify(notificationService).create(anyLong(), any(), any(), any());
+    }
+
+    @Test
+    void enforcesLinearBr30Transitions() {
+        SupportRequest openReq = new SupportRequest();
+        openReq.setId(11L);
+        openReq.setStatus(SupportRequestStatus.OPEN);
+        when(requestRepository.findById(11L)).thenReturn(Optional.of(openReq));
+
+        assertThatThrownBy(() -> service.updateStatus(
+                11L, 3L, new UpdateSupportRequestStatus(SupportRequestStatus.CLOSED, null)
+        )).isInstanceOf(fpt.sportcentermanagement.common.exception.BusinessException.class)
+                .hasMessageContaining("OPEN -> CLOSED");
+
+        openReq.setStatus(SupportRequestStatus.IN_PROGRESS);
+        assertThatThrownBy(() -> service.updateStatus(
+                11L, 3L, new UpdateSupportRequestStatus(SupportRequestStatus.OPEN, null)
+        )).isInstanceOf(fpt.sportcentermanagement.common.exception.BusinessException.class)
+                .hasMessageContaining("IN_PROGRESS -> OPEN");
     }
 
     @Test

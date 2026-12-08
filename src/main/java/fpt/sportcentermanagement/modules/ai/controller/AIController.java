@@ -24,8 +24,8 @@ import java.util.List;
 
 @RestController
 @RequestMapping("/api/v1/ai")
-@PreAuthorize("hasRole('MEMBER')")
-@Tag(name = "AI assistant", description = "Workout recommendations and member chat")
+@PreAuthorize("hasAnyRole('MEMBER', 'COACH')")
+@Tag(name = "AI assistant", description = "Workout recommendations and member/coach chat")
 public class AIController {
 
     private final AIService aiService;

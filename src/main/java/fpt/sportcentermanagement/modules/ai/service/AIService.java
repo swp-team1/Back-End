@@ -215,10 +215,10 @@ public class AIService {
         return messageRepository.save(message);
     }
 
-    private User getMember(Long memberId) {
-        return userRepository.findByIdAndDeletedAtIsNull(memberId)
-                .filter(user -> user.getRole() == UserRole.MEMBER)
-                .orElseThrow(() -> new ResourceNotFoundException("Member", memberId));
+    private User getMember(Long userId) {
+        return userRepository.findByIdAndDeletedAtIsNull(userId)
+                .filter(user -> user.getRole() == UserRole.MEMBER || user.getRole() == UserRole.COACH)
+                .orElseThrow(() -> new ResourceNotFoundException("User", userId));
     }
 
     private Map<String, String> message(String role, String content) {

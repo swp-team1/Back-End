@@ -7,6 +7,7 @@ import fpt.sportcentermanagement.modules.support.dto.SupportRequestResponse;
 import fpt.sportcentermanagement.modules.support.dto.UpdateSupportRequestStatus;
 import fpt.sportcentermanagement.modules.support.service.SupportRequestService;
 import fpt.sportcentermanagement.security.UserPrincipal;
+import io.swagger.v3.oas.annotations.Operation;
 import io.swagger.v3.oas.annotations.tags.Tag;
 import jakarta.validation.Valid;
 import org.springframework.http.HttpStatus;
@@ -26,7 +27,7 @@ import java.util.List;
 
 @RestController
 @RequestMapping("/api/v1/support-requests")
-@Tag(name = "Support requests", description = "Member support tickets and staff handling workflow")
+@Tag(name = "Support requests", description = "Member support tickets and staff handling workflow (BR30)")
 public class SupportRequestController {
 
     private final SupportRequestService supportRequestService;
@@ -37,6 +38,7 @@ public class SupportRequestController {
 
     @PostMapping
     @PreAuthorize("hasRole('MEMBER')")
+    @Operation(summary = "Submit a support request as member")
     public ResponseEntity<ApiResponse<SupportRequestResponse>> createForMe(
             @AuthenticationPrincipal UserPrincipal principal,
             @Valid @RequestBody CreateSupportRequest request) {
@@ -48,6 +50,7 @@ public class SupportRequestController {
 
     @PostMapping("/members/{memberId}")
     @PreAuthorize("hasAnyRole('MANAGER', 'RECEPTIONIST')")
+    @Operation(summary = "Create a support request on behalf of a member (MANAGER/RECEPTIONIST)")
     public ResponseEntity<ApiResponse<SupportRequestResponse>> createForMember(
             @AuthenticationPrincipal UserPrincipal principal,
             @PathVariable Long memberId,
@@ -60,6 +63,7 @@ public class SupportRequestController {
 
     @GetMapping("/me")
     @PreAuthorize("hasRole('MEMBER')")
+    @Operation(summary = "List the authenticated member's support requests")
     public ResponseEntity<ApiResponse<List<SupportRequestResponse>>> listMyRequests(
             @AuthenticationPrincipal UserPrincipal principal) {
         return ResponseEntity.ok(ApiResponse.success(supportRequestService.listForMember(principal.getId())));
@@ -67,13 +71,19 @@ public class SupportRequestController {
 
     @GetMapping
     @PreAuthorize("hasAnyRole('MANAGER', 'RECEPTIONIST')")
+    @Operation(summary = "List support requests with optional status, category, and priority filters")
     public ResponseEntity<ApiResponse<List<SupportRequestResponse>>> listForStaff(
-            @RequestParam(required = false) SupportRequestStatus status) {
-        return ResponseEntity.ok(ApiResponse.success(supportRequestService.listForStaff(status)));
+            @RequestParam(required = false) SupportRequestStatus status,
+            @RequestParam(required = false) String category,
+            @RequestParam(required = false) String priority) {
+        return ResponseEntity.ok(ApiResponse.success(
+                supportRequestService.listForStaff(status, category, priority)
+        ));
     }
 
     @GetMapping("/{requestId}")
     @PreAuthorize("isAuthenticated()")
+    @Operation(summary = "Get support request detail")
     public ResponseEntity<ApiResponse<SupportRequestResponse>> get(
             @AuthenticationPrincipal UserPrincipal principal,
             @PathVariable Long requestId) {
@@ -82,8 +92,22 @@ public class SupportRequestController {
         ));
     }
 
+    @PatchMapping("/{requestId}/assign")
+    @PreAuthorize("hasAnyRole('MANAGER', 'RECEPTIONIST')")
+    @Operation(summary = "Assign a support request to a staff member")
+    public ResponseEntity<ApiResponse<SupportRequestResponse>> assignStaff(
+            @AuthenticationPrincipal UserPrincipal principal,
+            @PathVariable Long requestId,
+            @RequestParam(required = false) Long staffId) {
+        Long targetStaffId = staffId != null ? staffId : principal.getId();
+        return ResponseEntity.ok(ApiResponse.success(
+                supportRequestService.assignStaff(requestId, targetStaffId)
+        ));
+    }
+
     @PatchMapping("/{requestId}/status")
     @PreAuthorize("hasAnyRole('MANAGER', 'RECEPTIONIST')")
+    @Operation(summary = "Transition support request status per BR30 (OPEN -> IN_PROGRESS -> RESOLVED -> CLOSED)")
     public ResponseEntity<ApiResponse<SupportRequestResponse>> updateStatus(
             @AuthenticationPrincipal UserPrincipal principal,
             @PathVariable Long requestId,

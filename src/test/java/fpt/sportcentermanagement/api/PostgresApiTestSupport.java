@@ -91,6 +91,17 @@ abstract class PostgresApiTestSupport {
         return objectMapper.readTree(response.body());
     }
 
+    protected byte[] exchangeBytes(String path, String accessToken) throws Exception {
+        HttpRequest.Builder request = HttpRequest.newBuilder(URI.create("http://localhost:" + port + path))
+                .GET();
+        if (accessToken != null) {
+            request.header(HttpHeaders.AUTHORIZATION, "Bearer " + accessToken);
+        }
+        HttpResponse<byte[]> response = httpClient.send(request.build(), HttpResponse.BodyHandlers.ofByteArray());
+        assertThat(response.statusCode()).isEqualTo(200);
+        return response.body();
+    }
+
     protected String registerMember(String email) throws Exception {
         JsonNode response = exchange(
                 HttpMethod.POST,

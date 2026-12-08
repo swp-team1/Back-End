@@ -1,6 +1,10 @@
 package fpt.sportcentermanagement.modules.payment.controller;
 
+import fpt.sportcentermanagement.common.enums.PaymentMethod;
+import fpt.sportcentermanagement.common.enums.PaymentStatus;
 import fpt.sportcentermanagement.common.response.ApiResponse;
+import fpt.sportcentermanagement.common.response.PagedResponse;
+import fpt.sportcentermanagement.modules.payment.dto.CancelPaymentRequest;
 import fpt.sportcentermanagement.modules.payment.dto.CreateOnlineCheckoutRequest;
 import fpt.sportcentermanagement.modules.payment.dto.PaymentResponse;
 import fpt.sportcentermanagement.modules.payment.dto.PayosWebhookRequest;
@@ -13,7 +17,12 @@ import io.swagger.v3.oas.annotations.Operation;
 import io.swagger.v3.oas.annotations.tags.Tag;
 import jakarta.servlet.http.HttpServletRequest;
 import jakarta.validation.Valid;
+import org.springframework.data.domain.Pageable;
+import org.springframework.data.domain.Sort;
+import org.springframework.data.web.PageableDefault;
+import org.springframework.http.HttpHeaders;
 import org.springframework.http.HttpStatus;
+import org.springframework.http.MediaType;
 import org.springframework.http.ResponseEntity;
 import org.springframework.security.access.prepost.PreAuthorize;
 import org.springframework.security.core.annotation.AuthenticationPrincipal;
@@ -25,12 +34,13 @@ import org.springframework.web.bind.annotation.RequestMapping;
 import org.springframework.web.bind.annotation.RequestParam;
 import org.springframework.web.bind.annotation.RestController;
 
+import java.time.Instant;
 import java.util.List;
 import java.util.Map;
 
 @RestController
 @RequestMapping("/api/v1/payments")
-@Tag(name = "Payments", description = "Offline, PayOS, and VNPAY Sandbox subscription payments")
+@Tag(name = "Payments", description = "Offline, PayOS, VNPAY Sandbox, center listing, cancellation, and export")
 public class PaymentController {
 
     private final PaymentService paymentService;
@@ -39,6 +49,39 @@ public class PaymentController {
     public PaymentController(PaymentService paymentService, VnpayPaymentService vnpayPaymentService) {
         this.paymentService = paymentService;
         this.vnpayPaymentService = vnpayPaymentService;
+    }
+
+    @GetMapping
+    @PreAuthorize("hasAnyRole('MANAGER', 'RECEPTIONIST')")
+    @Operation(summary = "List all center payments with filters and pagination (MANAGER/RECEPTIONIST)")
+    public ResponseEntity<ApiResponse<PagedResponse<PaymentResponse>>> listAllPayments(
+            @RequestParam(required = false) PaymentStatus status,
+            @RequestParam(required = false) PaymentMethod method,
+            @RequestParam(required = false) Long memberId,
+            @RequestParam(required = false) Instant from,
+            @RequestParam(required = false) Instant through,
+            @PageableDefault(size = 20, sort = "createdAt", direction = Sort.Direction.DESC) Pageable pageable) {
+        return ResponseEntity.ok(ApiResponse.success(
+                paymentService.listAll(status, method, memberId, from, through, pageable)
+        ));
+    }
+
+    @GetMapping("/export")
+    @PreAuthorize("hasAnyRole('MANAGER', 'RECEPTIONIST')")
+    @Operation(summary = "Export filtered center payments to Excel (.xlsx) (MANAGER/RECEPTIONIST)")
+    public ResponseEntity<byte[]> exportPaymentsExcel(
+            @RequestParam(required = false) PaymentStatus status,
+            @RequestParam(required = false) PaymentMethod method,
+            @RequestParam(required = false) Long memberId,
+            @RequestParam(required = false) Instant from,
+            @RequestParam(required = false) Instant through) {
+        byte[] bytes = paymentService.exportPaymentsExcel(status, method, memberId, from, through);
+        return ResponseEntity.ok()
+                .header(HttpHeaders.CONTENT_DISPOSITION, "attachment; filename=\"payments.xlsx\"")
+                .contentType(MediaType.parseMediaType(
+                        "application/vnd.openxmlformats-officedocument.spreadsheetml.sheet"
+                ))
+                .body(bytes);
     }
 
     @PostMapping("/online/checkout")
@@ -96,6 +139,28 @@ public class PaymentController {
                 "VNPAY callback processed",
                 vnpayPaymentService.processReturn(params)
         ));
+    }
+
+    @PostMapping("/{paymentId}/cancel")
+    @PreAuthorize("hasAnyRole('MEMBER', 'MANAGER', 'RECEPTIONIST')")
+    @Operation(summary = "Cancel a PENDING payment")
+    public ResponseEntity<ApiResponse<PaymentResponse>> cancelPendingPayment(
+            @AuthenticationPrincipal UserPrincipal principal,
+            @PathVariable Long paymentId,
+            @Valid @RequestBody(required = false) CancelPaymentRequest request) {
+        String reason = request != null ? request.reason() : null;
+        return ResponseEntity.ok(ApiResponse.success(
+                "Payment cancelled",
+                paymentService.cancelPendingPayment(principal.getId(), principal.getRole(), paymentId, reason)
+        ));
+    }
+
+    @PostMapping("/expire-pending")
+    @PreAuthorize("hasAnyRole('MANAGER', 'RECEPTIONIST')")
+    @Operation(summary = "Manually trigger expiration of stale PENDING payments")
+    public ResponseEntity<ApiResponse<Map<String, Integer>>> expirePendingPayments() {
+        int expired = paymentService.expirePendingPayments();
+        return ResponseEntity.ok(ApiResponse.success(Map.of("expired", expired)));
     }
 
     @GetMapping("/me")

@@ -1,5 +1,6 @@
 package fpt.sportcentermanagement.modules.booking.dto;
 
+import fpt.sportcentermanagement.common.enums.BookingCreditStatus;
 import fpt.sportcentermanagement.common.enums.BookingStatus;
 import fpt.sportcentermanagement.modules.booking.entity.ClassBooking;
 
@@ -14,9 +15,14 @@ public record BookingResponse(
         LocalDate sessionDate,
         LocalTime startTime,
         LocalTime endTime,
+        Long memberId,
+        String memberName,
         Long subscriptionId,
         BookingStatus status,
-        Instant bookedAt
+        BookingCreditStatus creditStatus,
+        Instant bookedAt,
+        Instant cancelledAt,
+        String cancellationReason
 ) {
     public static BookingResponse from(ClassBooking booking) {
         var session = booking.getClassSession();
@@ -27,9 +33,14 @@ public record BookingResponse(
                 session.getSessionDate(),
                 session.getStartTime(),
                 session.getEndTime(),
+                booking.getMember().getId(),
+                booking.getMember().getFullName(),
                 booking.getSubscription().getId(),
                 booking.getStatus(),
-                booking.getBookedAt()
+                booking.getCreditStatus(),
+                booking.getBookedAt(),
+                booking.getCancelledAt(),
+                booking.getCancellationReason()
         );
     }
 }

@@ -11,13 +11,14 @@ import fpt.sportcentermanagement.modules.support.dto.SupportRequestResponse;
 import fpt.sportcentermanagement.modules.support.dto.UpdateSupportRequestStatus;
 import fpt.sportcentermanagement.modules.support.entity.SupportRequest;
 import fpt.sportcentermanagement.modules.support.repository.SupportRequestRepository;
+import fpt.sportcentermanagement.modules.user.entity.User;
 import fpt.sportcentermanagement.modules.user.repository.UserRepository;
 import org.springframework.http.HttpStatus;
 import org.springframework.stereotype.Service;
 import org.springframework.transaction.annotation.Transactional;
 
-import java.time.Instant;
 import java.util.List;
+import java.util.Locale;
 
 @Service
 public class SupportRequestService {
@@ -49,6 +50,8 @@ public class SupportRequestService {
         supportRequest.setCreatedBy(createdBy);
         supportRequest.setSubject(request.subject().trim());
         supportRequest.setDescription(request.description().trim());
+        supportRequest.setCategory(normalizeOrDefault(request.category(), "GENERAL"));
+        supportRequest.setPriority(normalizeOrDefault(request.priority(), "MEDIUM"));
         supportRequest.setStatus(SupportRequestStatus.OPEN);
         supportRequest = supportRequestRepository.save(supportRequest);
         notificationService.create(
@@ -70,12 +73,21 @@ public class SupportRequestService {
     }
 
     @Transactional(readOnly = true)
-    public List<SupportRequestResponse> listForStaff(SupportRequestStatus status) {
+    public List<SupportRequestResponse> listForStaff(
+            SupportRequestStatus status,
+            String category,
+            String priority) {
         List<SupportRequest> requests = status == null
                 ? supportRequestRepository.findAll()
                 : supportRequestRepository.findByStatusOrderByCreatedAtAsc(status);
         return requests.stream()
                 .filter(request -> request.getDeletedAt() == null)
+                .filter(request -> category == null || category.isBlank()
+                        || normalizeOrDefault(request.getCategory(), "GENERAL")
+                        .equalsIgnoreCase(category.trim()))
+                .filter(request -> priority == null || priority.isBlank()
+                        || normalizeOrDefault(request.getPriority(), "MEDIUM")
+                        .equalsIgnoreCase(priority.trim()))
                 .map(SupportRequestResponse::from)
                 .toList();
     }
@@ -92,6 +104,16 @@ public class SupportRequestService {
     }
 
     @Transactional
+    public SupportRequestResponse assignStaff(Long requestId, Long staffId) {
+        SupportRequest request = supportRequestRepository.findById(requestId)
+                .filter(item -> item.getDeletedAt() == null)
+                .orElseThrow(() -> new ResourceNotFoundException("Support request", requestId));
+        User staff = requireStaffUser(staffId);
+        request.setHandledBy(staff);
+        return SupportRequestResponse.from(supportRequestRepository.save(request));
+    }
+
+    @Transactional
     public SupportRequestResponse updateStatus(
             Long requestId,
             Long staffId,
@@ -100,8 +122,8 @@ public class SupportRequestService {
                 .filter(item -> item.getDeletedAt() == null)
                 .orElseThrow(() -> new ResourceNotFoundException("Support request", requestId));
         validateTransition(request.getStatus(), update.status(), update.resolution());
-        var staff = userRepository.findByIdAndDeletedAtIsNull(staffId)
-                .orElseThrow(() -> new ResourceNotFoundException("User", staffId));
+        Long targetStaffId = update.assignedStaffId() != null ? update.assignedStaffId() : staffId;
+        User staff = requireStaffUser(targetStaffId);
         request.setStatus(update.status());
         request.setHandledBy(staff);
         if (update.status() == SupportRequestStatus.RESOLVED) {
@@ -120,27 +142,47 @@ public class SupportRequestService {
         return SupportRequestResponse.from(saved);
     }
 
+    /**
+     * BR30 strict linear lifecycle: OPEN -> IN_PROGRESS -> RESOLVED -> CLOSED.
+     */
     private void validateTransition(
             SupportRequestStatus current,
             SupportRequestStatus next,
             String resolution) {
         boolean allowed = switch (current) {
-            case OPEN -> next == SupportRequestStatus.IN_PROGRESS || next == SupportRequestStatus.CLOSED;
-            case IN_PROGRESS -> next == SupportRequestStatus.OPEN
-                    || next == SupportRequestStatus.RESOLVED
-                    || next == SupportRequestStatus.CLOSED;
-            case RESOLVED -> next == SupportRequestStatus.IN_PROGRESS || next == SupportRequestStatus.CLOSED;
+            case OPEN -> next == SupportRequestStatus.IN_PROGRESS;
+            case IN_PROGRESS -> next == SupportRequestStatus.RESOLVED;
+            case RESOLVED -> next == SupportRequestStatus.CLOSED;
             case CLOSED -> false;
         };
         if (!allowed) {
-            throw new BusinessException(HttpStatus.CONFLICT, "Invalid support request status transition");
+            throw new BusinessException(
+                    HttpStatus.CONFLICT,
+                    "Invalid support request status transition: " + current + " -> " + next
+            );
         }
         if (next == SupportRequestStatus.RESOLVED && (resolution == null || resolution.isBlank())) {
             throw new BusinessException(HttpStatus.BAD_REQUEST, "A resolution note is required");
         }
     }
 
+    private User requireStaffUser(Long staffId) {
+        User staff = userRepository.findByIdAndDeletedAtIsNull(staffId)
+                .orElseThrow(() -> new ResourceNotFoundException("User", staffId));
+        if (staff.getRole() != null && !isStaff(staff.getRole())) {
+            throw new BusinessException(HttpStatus.BAD_REQUEST, "Assigned staff must be MANAGER or RECEPTIONIST");
+        }
+        return staff;
+    }
+
     private boolean isStaff(UserRole role) {
         return role == UserRole.MANAGER || role == UserRole.RECEPTIONIST;
+    }
+
+    private String normalizeOrDefault(String value, String fallback) {
+        if (value == null || value.isBlank()) {
+            return fallback;
+        }
+        return value.trim().toUpperCase(Locale.ROOT);
     }
 }

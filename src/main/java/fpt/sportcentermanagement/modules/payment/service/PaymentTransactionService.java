@@ -18,11 +18,13 @@ import fpt.sportcentermanagement.modules.subscription.entity.MemberSubscription;
 import fpt.sportcentermanagement.modules.subscription.repository.MemberSubscriptionRepository;
 import fpt.sportcentermanagement.modules.subscription.service.MemberSubscriptionService;
 import fpt.sportcentermanagement.modules.user.repository.UserRepository;
+import org.springframework.beans.factory.annotation.Value;
 import org.springframework.http.HttpStatus;
 import org.springframework.stereotype.Service;
 import org.springframework.transaction.annotation.Transactional;
 
 import java.math.BigDecimal;
+import java.time.Duration;
 import java.time.Instant;
 import java.util.Objects;
 
@@ -36,6 +38,9 @@ public class PaymentTransactionService {
     private final InvoiceService invoiceService;
     private final NotificationService notificationService;
     private final MemberSubscriptionService memberSubscriptionService;
+
+    @Value("${app.payment.pending-expiration-minutes:15}")
+    private long pendingExpirationMinutes = 15;
 
     public PaymentTransactionService(
             PaymentRepository paymentRepository,
@@ -250,6 +255,9 @@ public class PaymentTransactionService {
         payment.setStatus(PaymentStatus.PENDING);
         payment.setIdempotencyKey(idempotencyKey);
         payment.setCreatedBy(createdBy);
+        if (method == PaymentMethod.ONLINE) {
+            payment.setExpiresAt(Instant.now().plus(Duration.ofMinutes(Math.max(1L, pendingExpirationMinutes))));
+        }
         return payment;
     }
 

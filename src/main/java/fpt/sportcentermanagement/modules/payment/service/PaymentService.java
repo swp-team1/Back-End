@@ -1,20 +1,34 @@
 package fpt.sportcentermanagement.modules.payment.service;
 
+import fpt.sportcentermanagement.common.enums.NotificationType;
 import fpt.sportcentermanagement.common.enums.PaymentMethod;
+import fpt.sportcentermanagement.common.enums.PaymentStatus;
 import fpt.sportcentermanagement.common.enums.UserRole;
 import fpt.sportcentermanagement.common.exception.BusinessException;
 import fpt.sportcentermanagement.common.exception.ResourceNotFoundException;
+import fpt.sportcentermanagement.common.response.PagedResponse;
+import fpt.sportcentermanagement.modules.notification.service.NotificationService;
 import fpt.sportcentermanagement.modules.payment.dto.CreateOnlineCheckoutRequest;
 import fpt.sportcentermanagement.modules.payment.dto.PaymentResponse;
 import fpt.sportcentermanagement.modules.payment.dto.PayosWebhookRequest;
 import fpt.sportcentermanagement.modules.payment.dto.RecordOfflinePaymentRequest;
 import fpt.sportcentermanagement.modules.payment.entity.Payment;
 import fpt.sportcentermanagement.modules.payment.repository.PaymentRepository;
+import jakarta.persistence.criteria.Predicate;
+import org.springframework.beans.factory.annotation.Value;
 import org.springframework.dao.DataIntegrityViolationException;
+import org.springframework.data.domain.Page;
+import org.springframework.data.domain.Pageable;
+import org.springframework.data.domain.Sort;
+import org.springframework.data.jpa.domain.Specification;
 import org.springframework.http.HttpStatus;
+import org.springframework.scheduling.annotation.Scheduled;
 import org.springframework.stereotype.Service;
 import org.springframework.transaction.annotation.Transactional;
 
+import java.time.Duration;
+import java.time.Instant;
+import java.util.ArrayList;
 import java.util.List;
 
 @Service
@@ -22,12 +36,21 @@ public class PaymentService {
 
     private final PaymentRepository paymentRepository;
     private final PaymentTransactionService transactionService;
+    private final NotificationService notificationService;
+    private final PaymentExportService paymentExportService;
+    private final long pendingExpirationMinutes;
 
     public PaymentService(
             PaymentRepository paymentRepository,
-            PaymentTransactionService transactionService) {
+            PaymentTransactionService transactionService,
+            NotificationService notificationService,
+            PaymentExportService paymentExportService,
+            @Value("${app.payment.pending-expiration-minutes:15}") long pendingExpirationMinutes) {
         this.paymentRepository = paymentRepository;
         this.transactionService = transactionService;
+        this.notificationService = notificationService;
+        this.paymentExportService = paymentExportService;
+        this.pendingExpirationMinutes = Math.max(1L, pendingExpirationMinutes);
     }
 
     public PaymentResponse createOnlineCheckout(Long memberId, CreateOnlineCheckoutRequest request) {
@@ -73,6 +96,34 @@ public class PaymentService {
     }
 
     @Transactional(readOnly = true)
+    public PagedResponse<PaymentResponse> listAll(
+            PaymentStatus status,
+            PaymentMethod method,
+            Long memberId,
+            Instant from,
+            Instant through,
+            Pageable pageable) {
+        Specification<Payment> spec = buildSpec(status, method, memberId, from, through);
+        Page<PaymentResponse> page = paymentRepository.findAll(spec, pageable).map(PaymentResponse::from);
+        return PagedResponse.from(page);
+    }
+
+    @Transactional(readOnly = true)
+    public byte[] exportPaymentsExcel(
+            PaymentStatus status,
+            PaymentMethod method,
+            Long memberId,
+            Instant from,
+            Instant through) {
+        Specification<Payment> spec = buildSpec(status, method, memberId, from, through);
+        List<PaymentResponse> items = paymentRepository.findAll(spec, Sort.by(Sort.Order.desc("createdAt")))
+                .stream()
+                .map(PaymentResponse::from)
+                .toList();
+        return paymentExportService.exportPaymentsExcel(items);
+    }
+
+    @Transactional(readOnly = true)
     public PaymentResponse getPayment(Long actorId, UserRole role, Long paymentId) {
         Payment payment = paymentRepository.findById(paymentId)
                 .orElseThrow(() -> new ResourceNotFoundException("Payment", paymentId));
@@ -80,6 +131,76 @@ public class PaymentService {
             throw new ResourceNotFoundException("Payment", paymentId);
         }
         return PaymentResponse.from(payment);
+    }
+
+    @Transactional
+    public PaymentResponse cancelPendingPayment(Long actorId, UserRole role, Long paymentId, String reason) {
+        Payment payment = paymentRepository.findByIdForUpdate(paymentId)
+                .orElseThrow(() -> new ResourceNotFoundException("Payment", paymentId));
+        if (!isStaff(role) && !payment.getSubscription().getMember().getId().equals(actorId)) {
+            throw new ResourceNotFoundException("Payment", paymentId);
+        }
+        if (payment.getStatus() != PaymentStatus.PENDING) {
+            throw new BusinessException(HttpStatus.CONFLICT, "Only pending payments can be cancelled");
+        }
+        payment.setStatus(PaymentStatus.FAILED);
+        payment.setCancelledAt(Instant.now());
+        payment.setFailureReason(reason != null && !reason.isBlank() ? reason.trim() : "Cancelled");
+        Payment saved = paymentRepository.save(payment);
+        return PaymentResponse.from(saved);
+    }
+
+    @Scheduled(cron = "${app.payment.expiry-cron:0 */5 * * * *}")
+    @Transactional
+    public int expirePendingPayments() {
+        Instant now = Instant.now();
+        Instant fallbackCutoff = now.minus(Duration.ofMinutes(pendingExpirationMinutes));
+        List<Long> expiredIds = paymentRepository.findExpiredPendingIds(PaymentStatus.PENDING, now, fallbackCutoff);
+        int expiredCount = 0;
+        for (Long id : expiredIds) {
+            Payment payment = paymentRepository.findByIdForUpdate(id).orElse(null);
+            if (payment == null || payment.getStatus() != PaymentStatus.PENDING) {
+                continue;
+            }
+            payment.setStatus(PaymentStatus.FAILED);
+            payment.setFailureReason("Payment expired");
+            paymentRepository.save(payment);
+            notificationService.create(
+                    payment.getSubscription().getMember().getId(),
+                    NotificationType.PAYMENT_FAILED,
+                    "Payment expired",
+                    "Pending payment " + payment.getId() + " expired. You may initiate a new payment."
+            );
+            expiredCount++;
+        }
+        return expiredCount;
+    }
+
+    private Specification<Payment> buildSpec(
+            PaymentStatus status,
+            PaymentMethod method,
+            Long memberId,
+            Instant from,
+            Instant through) {
+        return (root, query, cb) -> {
+            List<Predicate> predicates = new ArrayList<>();
+            if (status != null) {
+                predicates.add(cb.equal(root.get("status"), status));
+            }
+            if (method != null) {
+                predicates.add(cb.equal(root.get("method"), method));
+            }
+            if (memberId != null) {
+                predicates.add(cb.equal(root.get("subscription").get("member").get("id"), memberId));
+            }
+            if (from != null) {
+                predicates.add(cb.greaterThanOrEqualTo(root.get("createdAt"), from));
+            }
+            if (through != null) {
+                predicates.add(cb.lessThan(root.get("createdAt"), through));
+            }
+            return cb.and(predicates.toArray(Predicate[]::new));
+        };
     }
 
     private PaymentResponse replay(

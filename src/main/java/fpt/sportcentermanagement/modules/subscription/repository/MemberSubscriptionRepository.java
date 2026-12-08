@@ -8,6 +8,7 @@ import org.springframework.data.jpa.repository.Lock;
 import org.springframework.data.jpa.repository.Query;
 import org.springframework.data.repository.query.Param;
 
+import java.time.Instant;
 import java.time.LocalDate;
 import java.util.Collection;
 import java.util.List;
@@ -49,4 +50,14 @@ public interface MemberSubscriptionRepository extends JpaRepository<MemberSubscr
     @Lock(LockModeType.PESSIMISTIC_WRITE)
     @Query("select subscription from MemberSubscription subscription where subscription.id = :id")
     Optional<MemberSubscription> findByIdForUpdate(@Param("id") Long id);
+
+    @Query("""
+            select s.createdAt from MemberSubscription s
+            where s.createdAt >= :from
+              and s.createdAt < :through
+            """)
+    List<Instant> findCreatedAtInRange(
+            @Param("from") Instant from,
+            @Param("through") Instant through
+    );
 }

@@ -4,16 +4,21 @@ import fpt.sportcentermanagement.common.enums.BookingCreditStatus;
 import fpt.sportcentermanagement.common.enums.BookingStatus;
 import fpt.sportcentermanagement.common.enums.ClassSessionStatus;
 import fpt.sportcentermanagement.common.enums.SubscriptionStatus;
+import fpt.sportcentermanagement.common.enums.UserRole;
 import fpt.sportcentermanagement.common.exception.BusinessException;
 import fpt.sportcentermanagement.common.exception.ResourceNotFoundException;
 import fpt.sportcentermanagement.modules.booking.dto.BookingResponse;
 import fpt.sportcentermanagement.modules.booking.dto.CreateBookingRequest;
+import fpt.sportcentermanagement.modules.booking.dto.StaffCreateBookingRequest;
 import fpt.sportcentermanagement.modules.booking.entity.ClassBooking;
 import fpt.sportcentermanagement.modules.booking.repository.ClassBookingRepository;
 import fpt.sportcentermanagement.modules.classmanagement.entity.ClassSession;
 import fpt.sportcentermanagement.modules.classmanagement.repository.ClassSessionRepository;
 import fpt.sportcentermanagement.modules.subscription.entity.MemberSubscription;
 import fpt.sportcentermanagement.modules.subscription.repository.MemberSubscriptionRepository;
+import fpt.sportcentermanagement.modules.user.entity.User;
+import fpt.sportcentermanagement.modules.user.repository.UserRepository;
+import org.springframework.beans.factory.annotation.Autowired;
 import org.springframework.beans.factory.annotation.Value;
 import org.springframework.http.HttpStatus;
 import org.springframework.stereotype.Service;
@@ -31,28 +36,88 @@ public class BookingService {
     private final ClassBookingRepository bookingRepository;
     private final ClassSessionRepository classSessionRepository;
     private final MemberSubscriptionRepository subscriptionRepository;
+    private final UserRepository userRepository;
     private final ZoneId centerZone;
+    private final long cancelCutoffHours;
 
     public BookingService(
             ClassBookingRepository bookingRepository,
             ClassSessionRepository classSessionRepository,
             MemberSubscriptionRepository subscriptionRepository,
-            @Value("${app.center.time-zone:Asia/Ho_Chi_Minh}") String centerTimeZone) {
+            String centerTimeZone) {
+        this(bookingRepository, classSessionRepository, subscriptionRepository, null, centerTimeZone, 0L);
+    }
+
+    @Autowired
+    public BookingService(
+            ClassBookingRepository bookingRepository,
+            ClassSessionRepository classSessionRepository,
+            MemberSubscriptionRepository subscriptionRepository,
+            UserRepository userRepository,
+            @Value("${app.center.time-zone:Asia/Ho_Chi_Minh}") String centerTimeZone,
+            @Value("${app.booking.cancel-cutoff-hours:0}") long cancelCutoffHours) {
         this.bookingRepository = bookingRepository;
         this.classSessionRepository = classSessionRepository;
         this.subscriptionRepository = subscriptionRepository;
+        this.userRepository = userRepository;
         this.centerZone = ZoneId.of(centerTimeZone);
+        this.cancelCutoffHours = Math.max(0L, cancelCutoffHours);
     }
 
     @Transactional
     public BookingResponse createBooking(Long memberId, CreateBookingRequest request) {
-        ClassSession session = classSessionRepository.findByIdForUpdate(request.classSessionId())
-                .orElseThrow(() -> new ResourceNotFoundException("Class session", request.classSessionId()));
-        MemberSubscription subscription = subscriptionRepository.findByIdForUpdate(request.subscriptionId())
-                .orElseThrow(() -> new ResourceNotFoundException("Subscription", request.subscriptionId()));
+        return doCreateBooking(memberId, memberId, request.classSessionId(), request.subscriptionId());
+    }
+
+    @Transactional
+    public BookingResponse createBookingForMemberByStaff(Long staffId, StaffCreateBookingRequest request) {
+        if (userRepository == null) {
+            throw new IllegalStateException("UserRepository is required for staff booking");
+        }
+        User member = userRepository.findByIdAndDeletedAtIsNull(request.memberId())
+                .filter(u -> u.getRole() == UserRole.MEMBER)
+                .orElseThrow(() -> new ResourceNotFoundException("Member", request.memberId()));
+        userRepository.findByIdAndDeletedAtIsNull(staffId)
+                .orElseThrow(() -> new ResourceNotFoundException("User", staffId));
+        return doCreateBooking(member.getId(), staffId, request.classSessionId(), request.subscriptionId());
+    }
+
+    @Transactional
+    public BookingResponse cancelBooking(Long memberId, Long bookingId, String reason) {
+        return doCancelBooking(memberId, memberId, false, bookingId, reason);
+    }
+
+    @Transactional
+    public BookingResponse cancelBookingByStaff(Long staffId, Long bookingId, String reason) {
+        return doCancelBooking(null, staffId, true, bookingId, reason);
+    }
+
+    @Transactional(readOnly = true)
+    public List<BookingResponse> getBookingsForMember(Long memberId) {
+        return bookingRepository.findByMemberIdAndDeletedAtIsNullOrderByBookedAtDesc(memberId)
+                .stream()
+                .map(BookingResponse::from)
+                .toList();
+    }
+
+    @Transactional(readOnly = true)
+    public List<BookingResponse> listBookingsForStaff(Long memberId, Long classSessionId, BookingStatus status) {
+        return bookingRepository.findByDeletedAtIsNullOrderByBookedAtDesc().stream()
+                .filter(b -> memberId == null || b.getMember().getId().equals(memberId))
+                .filter(b -> classSessionId == null || b.getClassSession().getId().equals(classSessionId))
+                .filter(b -> status == null || b.getStatus() == status)
+                .map(BookingResponse::from)
+                .toList();
+    }
+
+    private BookingResponse doCreateBooking(Long memberId, Long actorId, Long classSessionId, Long subscriptionId) {
+        ClassSession session = classSessionRepository.findByIdForUpdate(classSessionId)
+                .orElseThrow(() -> new ResourceNotFoundException("Class session", classSessionId));
+        MemberSubscription subscription = subscriptionRepository.findByIdForUpdate(subscriptionId)
+                .orElseThrow(() -> new ResourceNotFoundException("Subscription", subscriptionId));
 
         if (!Objects.equals(subscription.getMember().getId(), memberId)) {
-            throw new ResourceNotFoundException("Subscription", request.subscriptionId());
+            throw new ResourceNotFoundException("Subscription", subscriptionId);
         }
         if (subscription.getStatus() != SubscriptionStatus.ACTIVE) {
             throw new BusinessException(HttpStatus.CONFLICT, "Subscription is not active");
@@ -96,11 +161,16 @@ public class BookingService {
         }
         session.setCurrentBookings(session.getCurrentBookings() + 1);
 
+        User createdBy = Objects.equals(actorId, memberId) || userRepository == null
+                ? subscription.getMember()
+                : userRepository.findByIdAndDeletedAtIsNull(actorId)
+                        .orElseThrow(() -> new ResourceNotFoundException("User", actorId));
+
         ClassBooking booking = new ClassBooking();
         booking.setClassSession(session);
         booking.setMember(subscription.getMember());
         booking.setSubscription(subscription);
-        booking.setCreatedBy(subscription.getMember());
+        booking.setCreatedBy(createdBy);
         booking.setStatus(BookingStatus.CONFIRMED);
         booking.setCreditStatus(remainingSessions != null ? BookingCreditStatus.DEDUCTED : BookingCreditStatus.NOT_APPLICABLE);
         booking.setBookedAt(Instant.now());
@@ -110,11 +180,60 @@ public class BookingService {
         return BookingResponse.from(bookingRepository.save(booking));
     }
 
-    @Transactional(readOnly = true)
-    public List<BookingResponse> getBookingsForMember(Long memberId) {
-        return bookingRepository.findByMemberIdAndDeletedAtIsNullOrderByBookedAtDesc(memberId)
-                .stream()
-                .map(BookingResponse::from)
-                .toList();
+    private BookingResponse doCancelBooking(
+            Long expectedMemberId,
+            Long actorId,
+            boolean isStaff,
+            Long bookingId,
+            String reason) {
+        ClassBooking booking = bookingRepository.findByIdForUpdate(bookingId)
+                .orElseThrow(() -> new ResourceNotFoundException("Booking", bookingId));
+
+        if (!isStaff && !Objects.equals(booking.getMember().getId(), expectedMemberId)) {
+            throw new ResourceNotFoundException("Booking", bookingId);
+        }
+        if (booking.getStatus() != BookingStatus.CONFIRMED) {
+            throw new BusinessException(HttpStatus.CONFLICT, "Booking is already cancelled");
+        }
+
+        ClassSession session = classSessionRepository.findByIdForUpdate(booking.getClassSession().getId())
+                .orElseThrow(() -> new ResourceNotFoundException("Class session", booking.getClassSession().getId()));
+        LocalDateTime sessionStart = LocalDateTime.of(session.getSessionDate(), session.getStartTime());
+        LocalDateTime nowCenter = LocalDateTime.now(centerZone);
+        if (!sessionStart.isAfter(nowCenter)) {
+            throw new BusinessException(HttpStatus.CONFLICT, "Cannot cancel booking after the class session has started");
+        }
+        if (!isStaff && cancelCutoffHours > 0 && nowCenter.isAfter(sessionStart.minusHours(cancelCutoffHours))) {
+            throw new BusinessException(
+                    HttpStatus.CONFLICT,
+                    "Booking cancellation window (" + cancelCutoffHours + "h before session) has passed"
+            );
+        }
+
+        MemberSubscription subscription = subscriptionRepository.findByIdForUpdate(booking.getSubscription().getId())
+                .orElseThrow(() -> new ResourceNotFoundException("Subscription", booking.getSubscription().getId()));
+
+        if (booking.getCreditStatus() == BookingCreditStatus.DEDUCTED) {
+            if (subscription.getRemainingSessions() != null) {
+                subscription.setRemainingSessions(subscription.getRemainingSessions() + 1);
+                subscriptionRepository.save(subscription);
+            }
+            booking.setCreditStatus(BookingCreditStatus.REFUNDED);
+        }
+
+        session.setCurrentBookings(Math.max(0, session.getCurrentBookings() - 1));
+        classSessionRepository.save(session);
+
+        User cancelledBy = Objects.equals(actorId, booking.getMember().getId()) || userRepository == null
+                ? booking.getMember()
+                : userRepository.findByIdAndDeletedAtIsNull(actorId)
+                        .orElseThrow(() -> new ResourceNotFoundException("User", actorId));
+
+        booking.setStatus(BookingStatus.CANCELLED);
+        booking.setCancelledAt(Instant.now());
+        booking.setCancelledBy(cancelledBy);
+        booking.setCancellationReason(reason != null && !reason.isBlank() ? reason.trim() : null);
+
+        return BookingResponse.from(bookingRepository.save(booking));
     }
 }

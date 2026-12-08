@@ -82,8 +82,8 @@ public class UserController {
     }
 
     @PostMapping
-    @PreAuthorize("hasRole('MANAGER')")
-    @Operation(summary = "Create a user account with assigned role (MANAGER only)")
+    @PreAuthorize("hasRole('MANAGER') or (hasRole('RECEPTIONIST') and #request.role()?.name() == 'MEMBER')")
+    @Operation(summary = "Create a user account (MANAGER creates any role; RECEPTIONIST creates MEMBER only)")
     public ResponseEntity<ApiResponse<UserDetailResponse>> createUser(
             @AuthenticationPrincipal UserPrincipal principal,
             @Valid @RequestBody CreateUserRequest request) {

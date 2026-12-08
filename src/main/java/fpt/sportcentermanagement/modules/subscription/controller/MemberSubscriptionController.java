@@ -1,10 +1,12 @@
 package fpt.sportcentermanagement.modules.subscription.controller;
 
+import fpt.sportcentermanagement.common.enums.UserRole;
 import fpt.sportcentermanagement.common.response.ApiResponse;
 import fpt.sportcentermanagement.modules.subscription.dto.CreateSubscriptionRequest;
 import fpt.sportcentermanagement.modules.subscription.dto.SubscriptionResponse;
 import fpt.sportcentermanagement.modules.subscription.service.MemberSubscriptionService;
 import fpt.sportcentermanagement.security.UserPrincipal;
+import io.swagger.v3.oas.annotations.Operation;
 import io.swagger.v3.oas.annotations.tags.Tag;
 import jakarta.validation.Valid;
 import org.springframework.http.HttpStatus;
@@ -22,8 +24,7 @@ import java.util.List;
 
 @RestController
 @RequestMapping("/api/v1/subscriptions")
-@Tag(name = "Subscriptions", description = "Member subscription purchase and history")
-@PreAuthorize("hasRole('MEMBER')")
+@Tag(name = "Subscriptions", description = "Member and staff subscription purchase, renewal, and history")
 public class MemberSubscriptionController {
 
     private final MemberSubscriptionService subscriptionService;
@@ -33,6 +34,8 @@ public class MemberSubscriptionController {
     }
 
     @PostMapping
+    @PreAuthorize("hasRole('MEMBER')")
+    @Operation(summary = "Purchase a membership subscription (MEMBER)")
     public ResponseEntity<ApiResponse<SubscriptionResponse>> create(
             @AuthenticationPrincipal UserPrincipal principal,
             @Valid @RequestBody CreateSubscriptionRequest request) {
@@ -42,19 +45,58 @@ public class MemberSubscriptionController {
         ));
     }
 
+    @PostMapping("/members/{memberId}")
+    @PreAuthorize("hasAnyRole('MANAGER', 'RECEPTIONIST')")
+    @Operation(summary = "Create a pending subscription on behalf of a member (MANAGER/RECEPTIONIST)")
+    public ResponseEntity<ApiResponse<SubscriptionResponse>> createForMember(
+            @PathVariable Long memberId,
+            @Valid @RequestBody CreateSubscriptionRequest request) {
+        return ResponseEntity.status(HttpStatus.CREATED).body(ApiResponse.created(
+                "Subscription created pending payment for member",
+                subscriptionService.createPendingSubscriptionForMemberByStaff(memberId, request)
+        ));
+    }
+
     @PostMapping("/{subscriptionId}/renew")
+    @PreAuthorize("hasAnyRole('MEMBER', 'MANAGER', 'RECEPTIONIST')")
+    @Operation(summary = "Renew a subscription (MEMBER for self, or MANAGER/RECEPTIONIST at counter)")
     public ResponseEntity<ApiResponse<SubscriptionResponse>> renew(
             @AuthenticationPrincipal UserPrincipal principal,
             @PathVariable Long subscriptionId) {
+        SubscriptionResponse response = principal.getRole() == UserRole.MEMBER
+                ? subscriptionService.renewSubscription(principal.getId(), subscriptionId)
+                : subscriptionService.renewSubscriptionByStaff(subscriptionId, null);
         return ResponseEntity.status(HttpStatus.CREATED).body(ApiResponse.created(
                 "Renewal created pending payment",
-                subscriptionService.renewSubscription(principal.getId(), subscriptionId)
+                response
+        ));
+    }
+
+    @PostMapping("/members/{memberId}/{subscriptionId}/renew")
+    @PreAuthorize("hasAnyRole('MANAGER', 'RECEPTIONIST')")
+    @Operation(summary = "Renew a specific member subscription on behalf of the member (MANAGER/RECEPTIONIST)")
+    public ResponseEntity<ApiResponse<SubscriptionResponse>> renewForMember(
+            @PathVariable Long memberId,
+            @PathVariable Long subscriptionId) {
+        return ResponseEntity.status(HttpStatus.CREATED).body(ApiResponse.created(
+                "Renewal created pending payment for member",
+                subscriptionService.renewSubscriptionByStaff(subscriptionId, memberId)
         ));
     }
 
     @GetMapping("/me")
+    @PreAuthorize("hasRole('MEMBER')")
+    @Operation(summary = "List the authenticated member's subscriptions")
     public ResponseEntity<ApiResponse<List<SubscriptionResponse>>> list(
             @AuthenticationPrincipal UserPrincipal principal) {
         return ResponseEntity.ok(ApiResponse.success(subscriptionService.listForMember(principal.getId())));
+    }
+
+    @GetMapping("/members/{memberId}")
+    @PreAuthorize("hasAnyRole('MANAGER', 'RECEPTIONIST')")
+    @Operation(summary = "List subscriptions of a member (MANAGER/RECEPTIONIST)")
+    public ResponseEntity<ApiResponse<List<SubscriptionResponse>>> listForMember(
+            @PathVariable Long memberId) {
+        return ResponseEntity.ok(ApiResponse.success(subscriptionService.listForMemberByStaff(memberId)));
     }
 }

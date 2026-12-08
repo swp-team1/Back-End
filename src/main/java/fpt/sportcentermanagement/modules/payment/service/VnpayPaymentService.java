@@ -25,6 +25,7 @@ import org.springframework.stereotype.Service;
 import org.springframework.transaction.annotation.Transactional;
 
 import java.math.BigDecimal;
+import java.time.Duration;
 import java.time.Instant;
 import java.util.Locale;
 import java.util.Map;
@@ -95,6 +96,7 @@ public class VnpayPaymentService {
         payment.setIdempotencyKey(request.idempotencyKey());
         payment.setCreatedBy(member);
         payment.setTransactionReference(generateTxnRef());
+        payment.setExpiresAt(Instant.now().plus(Duration.ofMinutes(Math.max(1L, vnpayService.expireMinutes()))));
 
         String checkoutUrl = vnpayService.buildPaymentUrl(
                 payment,

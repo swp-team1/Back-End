@@ -6,6 +6,10 @@ import jakarta.validation.constraints.Size;
 
 public record UpdateSupportRequestStatus(
         @NotNull SupportRequestStatus status,
-        @Size(max = 10000) String resolution
+        @Size(max = 10000) String resolution,
+        Long assignedStaffId
 ) {
+    public UpdateSupportRequestStatus(SupportRequestStatus status, String resolution) {
+        this(status, resolution, null);
+    }
 }

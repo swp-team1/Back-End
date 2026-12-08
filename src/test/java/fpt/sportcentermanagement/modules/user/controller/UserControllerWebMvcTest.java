@@ -100,6 +100,19 @@ class UserControllerWebMvcTest {
                         .contentType(MediaType.APPLICATION_JSON)
                         .content(objectMapper.writeValueAsString(createReq)))
                 .andExpect(status().isForbidden());
+
+        CreateUserRequest createMemberReq = new CreateUserRequest(
+                "walkin@example.com", "StrongPass@123", "Walk-in Member", "0901234567",
+                UserRole.MEMBER, AccountStatus.ACTIVE, "Fitness", "BEGINNER", null, null
+        );
+        when(userService.createUser(eq(20L), any(CreateUserRequest.class)))
+                .thenReturn(detail(21L, "walkin@example.com", UserRole.MEMBER));
+        mockMvc.perform(post("/api/v1/users")
+                        .with(user(receptionist))
+                        .contentType(MediaType.APPLICATION_JSON)
+                        .content(objectMapper.writeValueAsString(createMemberReq)))
+                .andExpect(status().isCreated())
+                .andExpect(jsonPath("$.data.role").value("MEMBER"));
     }
 
     @Test
