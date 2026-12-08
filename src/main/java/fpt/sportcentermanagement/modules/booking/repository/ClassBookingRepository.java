@@ -6,6 +6,7 @@ import org.springframework.data.jpa.repository.EntityGraph;
 import org.springframework.data.jpa.repository.JpaRepository;
 
 import java.util.List;
+import java.time.Instant;
 
 public interface ClassBookingRepository extends JpaRepository<ClassBooking, Long> {
 
@@ -21,4 +22,10 @@ public interface ClassBookingRepository extends JpaRepository<ClassBooking, Long
 
     @EntityGraph(attributePaths = {"classSession", "classSession.sportClass"})
     List<ClassBooking> findByMemberIdAndDeletedAtIsNullOrderByBookedAtDesc(Long memberId);
+
+    long countByStatusAndBookedAtGreaterThanEqualAndBookedAtLessThanAndDeletedAtIsNull(
+            BookingStatus status,
+            Instant from,
+            Instant through
+    );
 }

@@ -112,7 +112,8 @@ try {
             'RepositoryCrudPostgresTest',
             'AuthAndUserPostgresIntegrationTest',
             'AuthApiPostgresTest',
-            'BookingApiPostgresTest'
+            'BookingApiPostgresTest',
+            'PaymentApiPostgresTest'
         ) -join ','
         $mavenArguments += "-Dtest=$integrationTests"
     }

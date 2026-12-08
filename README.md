@@ -6,7 +6,7 @@ Backend REST API for the **Sports Center Management System** built with Java, Sp
 
 ## 1. Project Overview
 
-This repository contains the Spring Boot backend foundation, authentication APIs, and the member booking flow. The booking API is covered by service tests and a PostgreSQL-backed HTTP test. Payment APIs are not part of the current `dev` implementation and remain deferred.
+This repository contains the Spring Boot backend, authentication and booking APIs, subscription purchases, payment processing, invoicing, support tickets, in-app notifications, and revenue reporting.
 
 ## 2. Technology Stack
 
@@ -85,7 +85,7 @@ CREATE DATABASE sports_center;
    JWT_ACCESS_EXPIRATION_MS=900000
    JWT_REFRESH_EXPIRATION_MS=2592000000
    ```
-   Use a generated secret rather than the placeholder. JWT expiration values are in milliseconds. The bootstrap-manager and PayOS variables are optional; keep real credentials in `.env` or a secret store.
+   Use a generated secret rather than the placeholder. JWT expiration values are in milliseconds. For online payments configure the PayOS client ID, API key, checksum key, return URL, and cancel URL in `.env` or a secret store; never commit live credentials.
 
 ## 9. Run Locally
 
@@ -136,4 +136,15 @@ Run all test layers:
 .\scripts\test-harness.ps1 -Suite All
 ```
 
-The harness writes JUnit XML under `target/surefire-reports` and a JSON summary to `target/test-harness-report.json`. API tests clear only the dedicated local `sports_center_test` database. Payment API tests are deferred until that API is implemented. GitHub Actions runs the harness against PostgreSQL and uploads both reports.
+The harness writes JUnit XML under `target/surefire-reports` and a JSON summary to `target/test-harness-report.json`. API tests clear only the dedicated local `sports_center_test` database. GitHub Actions runs the harness against PostgreSQL and uploads both reports.
+
+## 13. Payment, support, and reporting APIs
+
+- Members create a pending subscription with `POST /api/v1/subscriptions`, then start PayOS checkout with `POST /api/v1/payments/online/checkout` using an `idempotencyKey`. The signed webhook at `POST /api/v1/payments/payos/webhook` confirms payment; browser redirects do not activate subscriptions.
+- Center Managers and Receptionists record cash or bank-transfer payments at `POST /api/v1/payments/offline`. Both successful online and offline payments activate the subscription and issue one invoice in the same database transaction.
+- Members read payments and invoices under `/api/v1/payments/me` and `/api/v1/invoices/me`.
+- Members create support tickets at `/api/v1/support-requests`; staff list and transition them through `OPEN`, `IN_PROGRESS`, `RESOLVED`, and `CLOSED`. Resolving a ticket requires a resolution note.
+- In-app notifications are available at `/api/v1/notifications/me`; users can mark one or all as read.
+- Center Managers can query `GET /api/v1/reports/revenue?startDate=YYYY-MM-DD&endDate=YYYY-MM-DD`. Paid revenue and transactions use payment timestamps; confirmed bookings use booking timestamps. Dates use `APP_CENTER_TIME_ZONE` and the range is limited to 366 days.
+
+The payment entity adds `checkout_url`. Development Hibernate updates this column automatically; before deploying with the `prod` profile, apply [`V1__add_payment_checkout_url.sql`](./src/main/resources/db/manual/V1__add_payment_checkout_url.sql) to the existing database.

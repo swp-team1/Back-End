@@ -49,6 +49,10 @@ public class SecurityConfig {
             "/actuator/info"
     };
 
+    private static final String[] PAYMENT_WEBHOOK_PATHS = {
+            "/api/v1/payments/payos/webhook"
+    };
+
     private static final String[] SWAGGER_DEV_PATHS = {
             "/swagger-ui.html",
             "/swagger-ui/**",
@@ -91,6 +95,7 @@ public class SecurityConfig {
                                 writeErrorResponse(response, HttpStatus.FORBIDDEN, "Access denied")))
                 .authorizeHttpRequests(auth -> {
                     auth.requestMatchers(AUTH_PUBLIC_PATHS).permitAll();
+                    auth.requestMatchers(org.springframework.http.HttpMethod.POST, PAYMENT_WEBHOOK_PATHS).permitAll();
                     auth.requestMatchers(ACTUATOR_PUBLIC_PATHS).permitAll();
                     if (isDevProfile) {
                         auth.requestMatchers(SWAGGER_DEV_PATHS).permitAll();
