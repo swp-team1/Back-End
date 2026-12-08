@@ -8,4 +8,8 @@ import java.util.List;
 public interface TrainingRecordRepository extends JpaRepository<TrainingRecord, Long> {
 
     List<TrainingRecord> findByMemberId(Long memberId);
+
+    List<TrainingRecord> findByMemberIdOrderByUpdatedAtDesc(Long memberId);
+
+    List<TrainingRecord> findByCoachIdOrderByUpdatedAtDesc(Long coachId);
 }

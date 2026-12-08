@@ -21,4 +21,18 @@ public interface ClassSessionRepository extends JpaRepository<ClassSession, Long
     @Query("select classSession from ClassSession classSession "
             + "where classSession.id = :id and classSession.deletedAt is null")
     Optional<ClassSession> findByIdForUpdate(@Param("id") Long id);
+
+    Optional<ClassSession> findByIdAndDeletedAtIsNull(Long id);
+
+    @Query("""
+            select case when count(session) > 0 then true else false end
+            from ClassSession session
+            where session.sportClass.id = :sportClassId
+              and session.deletedAt is null
+              and (session.coach.id = :coachId or session.substituteCoach.id = :coachId)
+            """)
+    boolean hasCoachForSportClass(
+            @Param("sportClassId") Long sportClassId,
+            @Param("coachId") Long coachId
+    );
 }
