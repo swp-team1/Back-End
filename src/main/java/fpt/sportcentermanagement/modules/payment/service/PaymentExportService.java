@@ -39,7 +39,7 @@ public class PaymentExportService {
 
             String[] headers = {
                     "Payment ID", "Subscription ID", "Member ID", "Member Name",
-                    "Amount (VND)", "Method", "Status", "Transaction Ref",
+                    "Amount (VND)", "Method", "Provider", "Status", "Transaction Ref",
                     "Paid At", "Created At", "Expires At", "Cancelled At", "Failure Reason"
             };
             Row headerRow = sheet.createRow(0);
@@ -58,13 +58,14 @@ public class PaymentExportService {
                 row.createCell(3).setCellValue(p.memberName() != null ? p.memberName() : "");
                 row.createCell(4).setCellValue(p.amount() != null ? p.amount().doubleValue() : 0.0);
                 row.createCell(5).setCellValue(p.paymentMethod() != null ? p.paymentMethod().name() : "");
-                row.createCell(6).setCellValue(p.status() != null ? p.status().name() : "");
-                row.createCell(7).setCellValue(p.transactionReference() != null ? p.transactionReference() : "");
-                row.createCell(8).setCellValue(p.paidAt() != null ? TS_FMT.format(p.paidAt()) : "");
-                row.createCell(9).setCellValue(p.createdAt() != null ? TS_FMT.format(p.createdAt()) : "");
-                row.createCell(10).setCellValue(p.expiresAt() != null ? TS_FMT.format(p.expiresAt()) : "");
-                row.createCell(11).setCellValue(p.cancelledAt() != null ? TS_FMT.format(p.cancelledAt()) : "");
-                row.createCell(12).setCellValue(p.failureReason() != null ? p.failureReason() : "");
+                row.createCell(6).setCellValue(p.provider() != null ? p.provider().name() : "");
+                row.createCell(7).setCellValue(p.status() != null ? p.status().name() : "");
+                row.createCell(8).setCellValue(p.transactionReference() != null ? p.transactionReference() : "");
+                row.createCell(9).setCellValue(p.paidAt() != null ? TS_FMT.format(p.paidAt()) : "");
+                row.createCell(10).setCellValue(p.createdAt() != null ? TS_FMT.format(p.createdAt()) : "");
+                row.createCell(11).setCellValue(p.expiresAt() != null ? TS_FMT.format(p.expiresAt()) : "");
+                row.createCell(12).setCellValue(p.cancelledAt() != null ? TS_FMT.format(p.cancelledAt()) : "");
+                row.createCell(13).setCellValue(p.failureReason() != null ? p.failureReason() : "");
             }
 
             for (int i = 0; i < headers.length; i++) {

@@ -2,6 +2,7 @@ package fpt.sportcentermanagement.modules.payment.service;
 
 import fpt.sportcentermanagement.common.enums.NotificationType;
 import fpt.sportcentermanagement.common.enums.PaymentMethod;
+import fpt.sportcentermanagement.common.enums.PaymentProvider;
 import fpt.sportcentermanagement.common.enums.PaymentStatus;
 import fpt.sportcentermanagement.common.enums.SubscriptionStatus;
 import fpt.sportcentermanagement.common.exception.BusinessException;
@@ -18,6 +19,8 @@ import fpt.sportcentermanagement.modules.subscription.entity.MemberSubscription;
 import fpt.sportcentermanagement.modules.subscription.repository.MemberSubscriptionRepository;
 import fpt.sportcentermanagement.modules.subscription.service.MemberSubscriptionService;
 import fpt.sportcentermanagement.modules.user.repository.UserRepository;
+import org.slf4j.Logger;
+import org.slf4j.LoggerFactory;
 import org.springframework.beans.factory.annotation.Value;
 import org.springframework.http.HttpStatus;
 import org.springframework.stereotype.Service;
@@ -30,6 +33,8 @@ import java.util.Objects;
 
 @Service
 public class PaymentTransactionService {
+
+    private static final Logger log = LoggerFactory.getLogger(PaymentTransactionService.class);
 
     private final PaymentRepository paymentRepository;
     private final MemberSubscriptionRepository subscriptionRepository;
@@ -63,7 +68,7 @@ public class PaymentTransactionService {
     public OnlineCheckoutResult createOnlineCheckout(Long memberId, CreateOnlineCheckoutRequest request) {
         Payment existing = paymentRepository.findByIdempotencyKey(request.idempotencyKey()).orElse(null);
         if (existing != null) {
-            validateReplay(existing, memberId, request.subscriptionId(), PaymentMethod.ONLINE);
+            validateReplay(existing, memberId, request.subscriptionId(), PaymentMethod.ONLINE, PaymentProvider.PAYOS);
             Long subscriptionId = existing.getSubscription().getId();
             Long paymentId = existing.getId();
             MemberSubscription subscription = subscriptionRepository.findByIdForUpdate(subscriptionId)
@@ -82,7 +87,7 @@ public class PaymentTransactionService {
         }
         existing = paymentRepository.findByIdempotencyKey(request.idempotencyKey()).orElse(null);
         if (existing != null) {
-            validateReplay(existing, memberId, request.subscriptionId(), PaymentMethod.ONLINE);
+            validateReplay(existing, memberId, request.subscriptionId(), PaymentMethod.ONLINE, PaymentProvider.PAYOS);
             Long paymentId = existing.getId();
             Payment lockedPayment = paymentRepository.findByIdForUpdate(paymentId)
                     .orElseThrow(() -> new ResourceNotFoundException("Payment", paymentId));
@@ -91,11 +96,12 @@ public class PaymentTransactionService {
             }
             return createOrRecoverCheckout(lockedPayment, subscription);
         }
-        rejectAnotherPendingPayment(subscription.getId());
+        rejectConflictingPayments(subscription.getId());
 
         Payment payment = newPayment(
                 subscription,
                 PaymentMethod.ONLINE,
+                PaymentProvider.PAYOS,
                 request.idempotencyKey(),
                 userRepository.findByIdAndDeletedAtIsNull(memberId)
                         .orElseThrow(() -> new ResourceNotFoundException("User", memberId))
@@ -108,7 +114,7 @@ public class PaymentTransactionService {
     public PaymentResponse recordOfflinePayment(Long staffId, RecordOfflinePaymentRequest request) {
         Payment existing = paymentRepository.findByIdempotencyKey(request.idempotencyKey()).orElse(null);
         if (existing != null) {
-            validateReplay(existing, staffId, request.subscriptionId(), request.paymentMethod());
+            validateReplay(existing, staffId, request.subscriptionId(), request.paymentMethod(), null);
             return PaymentResponse.from(existing);
         }
         if (request.paymentMethod() != PaymentMethod.CASH
@@ -119,13 +125,13 @@ public class PaymentTransactionService {
         MemberSubscription subscription = getPendingSubscription(request.subscriptionId());
         existing = paymentRepository.findByIdempotencyKey(request.idempotencyKey()).orElse(null);
         if (existing != null) {
-            validateReplay(existing, staffId, request.subscriptionId(), request.paymentMethod());
+            validateReplay(existing, staffId, request.subscriptionId(), request.paymentMethod(), null);
             return PaymentResponse.from(existing);
         }
-        rejectAnotherPendingPayment(subscription.getId());
+        rejectConflictingPayments(subscription.getId());
         var staff = userRepository.findByIdAndDeletedAtIsNull(staffId)
                 .orElseThrow(() -> new ResourceNotFoundException("User", staffId));
-        Payment payment = newPayment(subscription, request.paymentMethod(), request.idempotencyKey(), staff);
+        Payment payment = newPayment(subscription, request.paymentMethod(), null, request.idempotencyKey(), staff);
         payment.setStatus(PaymentStatus.PAID);
         payment.setPaidAt(Instant.now());
         payment.setReceivedBy(staff);
@@ -141,10 +147,21 @@ public class PaymentTransactionService {
         }
         Long orderCode = toLong(request.data().get("orderCode"), "orderCode");
         long amount = toLong(request.data().get("amount"), "amount");
+
+        // Acquire locks in canonical MemberSubscription -> Payment order when subscriptionId is available
+        paymentRepository.findSubscriptionIdById(orderCode)
+                .ifPresent(subscriptionRepository::findByIdForUpdate);
+
         Payment payment = paymentRepository.findByIdForUpdate(orderCode)
                 .orElseThrow(() -> new ResourceNotFoundException("Payment", orderCode));
+        MemberSubscription subscription = subscriptionRepository.findByIdForUpdate(payment.getSubscription().getId())
+                .orElse(payment.getSubscription());
+
         if (payment.getMethod() != PaymentMethod.ONLINE) {
             throw new BusinessException(HttpStatus.CONFLICT, "PayOS webhook does not match an online payment");
+        }
+        if (payment.getProvider() != null && payment.getProvider() != PaymentProvider.PAYOS) {
+            throw new BusinessException(HttpStatus.CONFLICT, "PayOS webhook does not match a PayOS payment");
         }
         if (payment.getAmount().compareTo(BigDecimal.valueOf(amount)) != 0) {
             throw new BusinessException(HttpStatus.CONFLICT, "PayOS payment amount does not match the order");
@@ -167,18 +184,55 @@ public class PaymentTransactionService {
                 && "00".equals(request.code())
                 && "00".equals(stringValue(request.data().get("code")));
         if (!paid) {
+            if (payment.getStatus() != PaymentStatus.PENDING) {
+                return;
+            }
             payment.setStatus(PaymentStatus.FAILED);
+            payment.setFailureReason("PayOS payment was not completed");
             paymentRepository.save(payment);
             notificationService.create(
-                    payment.getSubscription().getMember().getId(),
+                    subscription.getMember().getId(),
                     NotificationType.PAYMENT_FAILED,
                     "Payment was not completed",
-                    "Your online payment for subscription " + payment.getSubscription().getId()
+                    "Your online payment for subscription " + subscription.getId()
                             + " was not completed."
             );
             return;
         }
 
+        boolean paymentClosed = payment.getStatus() != PaymentStatus.PENDING;
+        boolean subscriptionAlreadyHandled = subscription.getStatus() != SubscriptionStatus.PENDING_PAYMENT
+                || paymentRepository.existsBySubscriptionIdAndStatus(subscription.getId(), PaymentStatus.PAID);
+        if (paymentClosed || subscriptionAlreadyHandled) {
+            log.warn(
+                    "Ignored late PayOS payment confirmation paymentId={} subscriptionId={} paymentStatus={} subscriptionStatus={}",
+                    payment.getId(),
+                    subscription.getId(),
+                    payment.getStatus(),
+                    subscription.getStatus()
+            );
+            if (payment.getStatus() == PaymentStatus.PENDING) {
+                payment.setStatus(PaymentStatus.FAILED);
+            }
+            payment.setFailureReason(appendFailureNote(
+                    payment.getFailureReason(),
+                    "Late PayOS confirmation received; refund required"
+            ));
+            paymentRepository.save(payment);
+            notificationService.create(
+                    subscription.getMember().getId(),
+                    NotificationType.PAYMENT_FAILED,
+                    "Late online payment received",
+                    "A late PayOS payment for subscription " + subscription.getId()
+                            + " was received after the payment closed or subscription was already settled. "
+                            + "Please contact support/reception for reconciliation or refund."
+            );
+            return;
+        }
+
+        if (payment.getProvider() == null) {
+            payment.setProvider(PaymentProvider.PAYOS);
+        }
         payment.setStatus(PaymentStatus.PAID);
         payment.setPaidAt(Instant.now());
         String bankReference = stringValue(request.data().get("reference"));
@@ -186,7 +240,7 @@ public class PaymentTransactionService {
             payment.setTransactionReference(bankReference);
         }
         paymentRepository.save(payment);
-        completeSuccessfulPayment(payment, payment.getSubscription());
+        completeSuccessfulPayment(payment, subscription);
     }
 
     private void completeSuccessfulPayment(Payment payment, MemberSubscription subscription) {
@@ -206,12 +260,19 @@ public class PaymentTransactionService {
     }
 
     private OnlineCheckoutResult createOrRecoverCheckout(Payment payment, MemberSubscription subscription) {
+        if (payment.getProvider() == null) {
+            payment.setProvider(PaymentProvider.PAYOS);
+        }
+        if (payment.getExpiresAt() == null) {
+            payment.setExpiresAt(Instant.now().plus(Duration.ofMinutes(Math.max(1L, pendingExpirationMinutes))));
+        }
         try {
             PayosGateway.CheckoutLink checkout = payosGateway.findCheckout(payment.getId(), payment.getAmount())
                     .orElseGet(() -> payosGateway.createCheckout(
                             payment.getId(),
                             payment.getAmount(),
-                            subscription.getMembershipPackage().getName()
+                            subscription.getMembershipPackage().getName(),
+                            payment.getExpiresAt()
                     ));
             payment.setTransactionReference(checkout.paymentLinkId());
             payment.setCheckoutUrl(checkout.checkoutUrl());
@@ -234,7 +295,13 @@ public class PaymentTransactionService {
         return subscription;
     }
 
-    private void rejectAnotherPendingPayment(Long subscriptionId) {
+    private void rejectConflictingPayments(Long subscriptionId) {
+        if (paymentRepository.existsBySubscriptionIdAndStatus(subscriptionId, PaymentStatus.PAID)) {
+            throw new BusinessException(
+                    HttpStatus.CONFLICT,
+                    "Subscription already has a paid payment"
+            );
+        }
         if (paymentRepository.existsBySubscriptionIdAndStatus(subscriptionId, PaymentStatus.PENDING)) {
             throw new BusinessException(
                     HttpStatus.CONFLICT,
@@ -246,12 +313,14 @@ public class PaymentTransactionService {
     private Payment newPayment(
             MemberSubscription subscription,
             PaymentMethod method,
+            PaymentProvider provider,
             String idempotencyKey,
             fpt.sportcentermanagement.modules.user.entity.User createdBy) {
         Payment payment = new Payment();
         payment.setSubscription(subscription);
         payment.setAmount(subscription.getPriceAtPurchase());
         payment.setMethod(method);
+        payment.setProvider(provider);
         payment.setStatus(PaymentStatus.PENDING);
         payment.setIdempotencyKey(idempotencyKey);
         payment.setCreatedBy(createdBy);
@@ -261,15 +330,33 @@ public class PaymentTransactionService {
         return payment;
     }
 
-    private void validateReplay(Payment payment, Long actorId, Long subscriptionId, PaymentMethod method) {
+    private void validateReplay(
+            Payment payment,
+            Long actorId,
+            Long subscriptionId,
+            PaymentMethod method,
+            PaymentProvider expectedProvider) {
         boolean sameRequest = payment.getSubscription().getId().equals(subscriptionId)
                 && payment.getMethod() == method;
+        if (expectedProvider != null && payment.getProvider() != null && payment.getProvider() != expectedProvider) {
+            sameRequest = false;
+        }
         if (method == PaymentMethod.ONLINE) {
             sameRequest = sameRequest && payment.getSubscription().getMember().getId().equals(actorId);
         }
         if (!sameRequest) {
             throw new BusinessException(HttpStatus.CONFLICT, "Idempotency key was already used for another request");
         }
+    }
+
+    private String appendFailureNote(String existingReason, String note) {
+        if (existingReason != null && existingReason.contains(note)) {
+            return existingReason;
+        }
+        String combined = (existingReason == null || existingReason.isBlank())
+                ? note
+                : existingReason + " | " + note;
+        return combined.length() > 500 ? combined.substring(0, 500) : combined;
     }
 
     private Long toLong(Object value, String field) {

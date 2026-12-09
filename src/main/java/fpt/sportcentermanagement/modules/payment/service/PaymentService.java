@@ -2,6 +2,7 @@ package fpt.sportcentermanagement.modules.payment.service;
 
 import fpt.sportcentermanagement.common.enums.NotificationType;
 import fpt.sportcentermanagement.common.enums.PaymentMethod;
+import fpt.sportcentermanagement.common.enums.PaymentProvider;
 import fpt.sportcentermanagement.common.enums.PaymentStatus;
 import fpt.sportcentermanagement.common.enums.UserRole;
 import fpt.sportcentermanagement.common.exception.BusinessException;
@@ -14,7 +15,11 @@ import fpt.sportcentermanagement.modules.payment.dto.PayosWebhookRequest;
 import fpt.sportcentermanagement.modules.payment.dto.RecordOfflinePaymentRequest;
 import fpt.sportcentermanagement.modules.payment.entity.Payment;
 import fpt.sportcentermanagement.modules.payment.repository.PaymentRepository;
+import fpt.sportcentermanagement.modules.subscription.repository.MemberSubscriptionRepository;
 import jakarta.persistence.criteria.Predicate;
+import org.slf4j.Logger;
+import org.slf4j.LoggerFactory;
+import org.springframework.beans.factory.annotation.Autowired;
 import org.springframework.beans.factory.annotation.Value;
 import org.springframework.dao.DataIntegrityViolationException;
 import org.springframework.data.domain.Page;
@@ -30,14 +35,19 @@ import java.time.Duration;
 import java.time.Instant;
 import java.util.ArrayList;
 import java.util.List;
+import java.util.Locale;
 
 @Service
 public class PaymentService {
 
+    private static final Logger log = LoggerFactory.getLogger(PaymentService.class);
+
     private final PaymentRepository paymentRepository;
+    private final MemberSubscriptionRepository subscriptionRepository;
     private final PaymentTransactionService transactionService;
     private final NotificationService notificationService;
     private final PaymentExportService paymentExportService;
+    private final PayosGateway payosGateway;
     private final long pendingExpirationMinutes;
 
     public PaymentService(
@@ -46,10 +56,32 @@ public class PaymentService {
             NotificationService notificationService,
             PaymentExportService paymentExportService,
             @Value("${app.payment.pending-expiration-minutes:15}") long pendingExpirationMinutes) {
+        this(
+                paymentRepository,
+                null,
+                transactionService,
+                notificationService,
+                paymentExportService,
+                null,
+                pendingExpirationMinutes
+        );
+    }
+
+    @Autowired
+    public PaymentService(
+            PaymentRepository paymentRepository,
+            MemberSubscriptionRepository subscriptionRepository,
+            PaymentTransactionService transactionService,
+            NotificationService notificationService,
+            PaymentExportService paymentExportService,
+            PayosGateway payosGateway,
+            @Value("${app.payment.pending-expiration-minutes:15}") long pendingExpirationMinutes) {
         this.paymentRepository = paymentRepository;
+        this.subscriptionRepository = subscriptionRepository;
         this.transactionService = transactionService;
         this.notificationService = notificationService;
         this.paymentExportService = paymentExportService;
+        this.payosGateway = payosGateway;
         this.pendingExpirationMinutes = Math.max(1L, pendingExpirationMinutes);
     }
 
@@ -135,6 +167,7 @@ public class PaymentService {
 
     @Transactional
     public PaymentResponse cancelPendingPayment(Long actorId, UserRole role, Long paymentId, String reason) {
+        lockSubscriptionIfPresent(paymentId);
         Payment payment = paymentRepository.findByIdForUpdate(paymentId)
                 .orElseThrow(() -> new ResourceNotFoundException("Payment", paymentId));
         if (!isStaff(role) && !payment.getSubscription().getMember().getId().equals(actorId)) {
@@ -143,9 +176,19 @@ public class PaymentService {
         if (payment.getStatus() != PaymentStatus.PENDING) {
             throw new BusinessException(HttpStatus.CONFLICT, "Only pending payments can be cancelled");
         }
+        String effectiveReason = reason != null && !reason.isBlank() ? reason.trim() : "Cancelled";
+        if (isPayosPayment(payment) && payment.getTransactionReference() != null && payosGateway != null) {
+            PayosGateway.CancelOutcome outcome = payosGateway.cancelPayment(payment.getId(), effectiveReason);
+            if (outcome == PayosGateway.CancelOutcome.ALREADY_PAID) {
+                throw new BusinessException(
+                        HttpStatus.CONFLICT,
+                        "PayOS payment has already been completed at the gateway and cannot be cancelled"
+                );
+            }
+        }
         payment.setStatus(PaymentStatus.FAILED);
         payment.setCancelledAt(Instant.now());
-        payment.setFailureReason(reason != null && !reason.isBlank() ? reason.trim() : "Cancelled");
+        payment.setFailureReason(effectiveReason);
         Payment saved = paymentRepository.save(payment);
         return PaymentResponse.from(saved);
     }
@@ -158,9 +201,21 @@ public class PaymentService {
         List<Long> expiredIds = paymentRepository.findExpiredPendingIds(PaymentStatus.PENDING, now, fallbackCutoff);
         int expiredCount = 0;
         for (Long id : expiredIds) {
+            lockSubscriptionIfPresent(id);
             Payment payment = paymentRepository.findByIdForUpdate(id).orElse(null);
             if (payment == null || payment.getStatus() != PaymentStatus.PENDING) {
                 continue;
+            }
+            if (isPayosPayment(payment) && payment.getTransactionReference() != null && payosGateway != null) {
+                try {
+                    PayosGateway.CancelOutcome outcome = payosGateway.cancelPayment(payment.getId(), "Payment expired");
+                    if (outcome == PayosGateway.CancelOutcome.ALREADY_PAID) {
+                        log.warn("Skipped expiring PayOS paymentId={} because gateway reports PAID", payment.getId());
+                        continue;
+                    }
+                } catch (RuntimeException ex) {
+                    log.warn("Failed to sync PayOS cancellation on expiry for paymentId={}: {}", payment.getId(), ex.getMessage());
+                }
             }
             payment.setStatus(PaymentStatus.FAILED);
             payment.setFailureReason("Payment expired");
@@ -174,6 +229,29 @@ public class PaymentService {
             expiredCount++;
         }
         return expiredCount;
+    }
+
+    private void lockSubscriptionIfPresent(Long paymentId) {
+        if (subscriptionRepository == null) {
+            return;
+        }
+        paymentRepository.findSubscriptionIdById(paymentId)
+                .ifPresent(subscriptionRepository::findByIdForUpdate);
+    }
+
+    private boolean isPayosPayment(Payment payment) {
+        if (payment.getMethod() != PaymentMethod.ONLINE) {
+            return false;
+        }
+        if (payment.getProvider() != null) {
+            return payment.getProvider() == PaymentProvider.PAYOS;
+        }
+        String txRef = payment.getTransactionReference();
+        if (txRef != null && txRef.toUpperCase(Locale.ROOT).startsWith("VNP")) {
+            return false;
+        }
+        String url = payment.getCheckoutUrl();
+        return url == null || !url.toLowerCase(Locale.ROOT).contains("vnp");
     }
 
     private Specification<Payment> buildSpec(

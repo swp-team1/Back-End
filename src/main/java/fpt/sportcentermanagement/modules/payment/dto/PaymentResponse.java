@@ -1,11 +1,13 @@
 package fpt.sportcentermanagement.modules.payment.dto;
 
 import fpt.sportcentermanagement.common.enums.PaymentMethod;
+import fpt.sportcentermanagement.common.enums.PaymentProvider;
 import fpt.sportcentermanagement.common.enums.PaymentStatus;
 import fpt.sportcentermanagement.modules.payment.entity.Payment;
 
 import java.math.BigDecimal;
 import java.time.Instant;
+import java.util.Locale;
 
 public record PaymentResponse(
         Long id,
@@ -14,6 +16,7 @@ public record PaymentResponse(
         String memberName,
         BigDecimal amount,
         PaymentMethod paymentMethod,
+        PaymentProvider provider,
         PaymentStatus status,
         String transactionReference,
         String checkoutUrl,
@@ -32,6 +35,7 @@ public record PaymentResponse(
                 member != null ? member.getFullName() : null,
                 payment.getAmount(),
                 payment.getMethod(),
+                resolveProvider(payment),
                 payment.getStatus(),
                 payment.getTransactionReference(),
                 payment.getCheckoutUrl(),
@@ -41,5 +45,26 @@ public record PaymentResponse(
                 payment.getCancelledAt(),
                 payment.getFailureReason()
         );
+    }
+
+    private static PaymentProvider resolveProvider(Payment payment) {
+        if (payment.getProvider() != null) {
+            return payment.getProvider();
+        }
+        if (payment.getMethod() != PaymentMethod.ONLINE) {
+            return null;
+        }
+        String txRef = payment.getTransactionReference();
+        String url = payment.getCheckoutUrl();
+        if (txRef != null && txRef.toUpperCase(Locale.ROOT).startsWith("VNP")) {
+            return PaymentProvider.VNPAY;
+        }
+        if (url != null && url.toLowerCase(Locale.ROOT).contains("vnp")) {
+            return PaymentProvider.VNPAY;
+        }
+        if (url != null || txRef != null) {
+            return PaymentProvider.PAYOS;
+        }
+        return null;
     }
 }

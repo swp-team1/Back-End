@@ -7,6 +7,7 @@ import com.lowagie.text.FontFactory;
 import com.lowagie.text.PageSize;
 import com.lowagie.text.Paragraph;
 import com.lowagie.text.Phrase;
+import com.lowagie.text.pdf.BaseFont;
 import com.lowagie.text.pdf.PdfPCell;
 import com.lowagie.text.pdf.PdfPTable;
 import com.lowagie.text.pdf.PdfWriter;
@@ -15,6 +16,7 @@ import org.springframework.stereotype.Service;
 
 import java.awt.Color;
 import java.io.ByteArrayOutputStream;
+import java.io.IOException;
 import java.text.NumberFormat;
 import java.time.ZoneId;
 import java.time.format.DateTimeFormatter;
@@ -23,6 +25,7 @@ import java.util.Locale;
 @Service
 public class InvoicePdfService {
 
+    private static final String UNICODE_FONT_RESOURCE = "font-fallback/LiberationSans-Regular.ttf";
     private static final DateTimeFormatter TS_FMT = DateTimeFormatter.ofPattern("yyyy-MM-dd HH:mm:ss")
             .withZone(ZoneId.of("Asia/Ho_Chi_Minh"));
 
@@ -32,10 +35,11 @@ public class InvoicePdfService {
             PdfWriter.getInstance(document, out);
             document.open();
 
-            Font titleFont = FontFactory.getFont(FontFactory.HELVETICA_BOLD, 18, new Color(15, 23, 42));
-            Font subtitleFont = FontFactory.getFont(FontFactory.HELVETICA, 10, new Color(100, 116, 139));
-            Font labelFont = FontFactory.getFont(FontFactory.HELVETICA_BOLD, 11, new Color(30, 41, 59));
-            Font valueFont = FontFactory.getFont(FontFactory.HELVETICA, 11, new Color(51, 65, 85));
+            BaseFont unicodeBaseFont = loadUnicodeBaseFont();
+            Font titleFont = createFont(unicodeBaseFont, 18, Font.BOLD, new Color(15, 23, 42));
+            Font subtitleFont = createFont(unicodeBaseFont, 10, Font.NORMAL, new Color(100, 116, 139));
+            Font labelFont = createFont(unicodeBaseFont, 11, Font.BOLD, new Color(30, 41, 59));
+            Font valueFont = createFont(unicodeBaseFont, 11, Font.NORMAL, new Color(51, 65, 85));
 
             Paragraph header = new Paragraph("SPORTS CENTER MANAGEMENT - INVOICE", titleFont);
             header.setAlignment(Element.ALIGN_CENTER);
@@ -63,6 +67,9 @@ public class InvoicePdfService {
             addRow(table, "Subscription Period",
                     subscription.getStartDate() + " to " + subscription.getEndDate(), labelFont, valueFont);
             addRow(table, "Payment Method", payment.getMethod().name(), labelFont, valueFont);
+            if (payment.getProvider() != null) {
+                addRow(table, "Payment Provider", payment.getProvider().name(), labelFont, valueFont);
+            }
             addRow(table, "Transaction Ref",
                     payment.getTransactionReference() != null ? payment.getTransactionReference() : "-", labelFont, valueFont);
             addRow(table, "Paid At",
@@ -83,11 +90,25 @@ public class InvoicePdfService {
 
             document.close();
             return out.toByteArray();
-        } catch (RuntimeException ex) {
+        } catch (IOException | RuntimeException ex) {
             throw new IllegalStateException("Failed to generate invoice PDF", ex);
-        } catch (java.io.IOException ex) {
-            throw new IllegalStateException("Failed to close PDF buffer", ex);
         }
+    }
+
+    private BaseFont loadUnicodeBaseFont() {
+        try {
+            return BaseFont.createFont(UNICODE_FONT_RESOURCE, BaseFont.IDENTITY_H, BaseFont.EMBEDDED);
+        } catch (IOException | RuntimeException ex) {
+            return null;
+        }
+    }
+
+    private Font createFont(BaseFont unicodeBaseFont, float size, int style, Color color) {
+        if (unicodeBaseFont != null) {
+            return new Font(unicodeBaseFont, size, style, color);
+        }
+        String family = style == Font.BOLD ? FontFactory.HELVETICA_BOLD : FontFactory.HELVETICA;
+        return FontFactory.getFont(family, size, color);
     }
 
     private void addRow(PdfPTable table, String label, String value, Font labelFont, Font valueFont) {

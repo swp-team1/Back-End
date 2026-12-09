@@ -16,6 +16,7 @@ import tools.jackson.databind.JsonNode;
 import java.nio.charset.StandardCharsets;
 import java.time.DayOfWeek;
 import java.time.LocalDate;
+import java.time.ZoneId;
 import java.time.temporal.TemporalAdjusters;
 import java.util.Map;
 import java.util.UUID;
@@ -76,7 +77,9 @@ class AuditGapFixesApiPostgresTest extends PostgresApiTestSupport {
         long sportClassId = sportClass.path("id").asLong();
 
         // 4. ClassSession CRUD + Weekly Schedule + Conflict Detection
-        LocalDate nextMonday = LocalDate.now().with(TemporalAdjusters.next(DayOfWeek.MONDAY));
+        LocalDate nextMonday = LocalDate.now(ZoneId.of("Asia/Ho_Chi_Minh"))
+                .plusDays(2)
+                .with(TemporalAdjusters.nextOrSame(DayOfWeek.MONDAY));
         JsonNode session = exchange(
                 HttpMethod.POST, "/api/v1/class-sessions", managerToken,
                 Map.of(

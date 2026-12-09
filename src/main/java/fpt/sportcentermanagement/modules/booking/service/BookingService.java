@@ -45,7 +45,7 @@ public class BookingService {
             ClassSessionRepository classSessionRepository,
             MemberSubscriptionRepository subscriptionRepository,
             String centerTimeZone) {
-        this(bookingRepository, classSessionRepository, subscriptionRepository, null, centerTimeZone, 0L);
+        this(bookingRepository, classSessionRepository, subscriptionRepository, null, centerTimeZone, 12L);
     }
 
     @Autowired
@@ -55,7 +55,7 @@ public class BookingService {
             MemberSubscriptionRepository subscriptionRepository,
             UserRepository userRepository,
             @Value("${app.center.time-zone:Asia/Ho_Chi_Minh}") String centerTimeZone,
-            @Value("${app.booking.cancel-cutoff-hours:0}") long cancelCutoffHours) {
+            @Value("${app.booking.cancel-cutoff-hours:12}") long cancelCutoffHours) {
         this.bookingRepository = bookingRepository;
         this.classSessionRepository = classSessionRepository;
         this.subscriptionRepository = subscriptionRepository;

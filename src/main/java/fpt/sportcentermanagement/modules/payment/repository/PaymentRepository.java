@@ -44,6 +44,12 @@ public interface PaymentRepository extends JpaRepository<Payment, Long>, JpaSpec
 
     boolean existsBySubscriptionIdAndStatus(Long subscriptionId, PaymentStatus status);
 
+    @Query("select payment.subscription.id from Payment payment where payment.id = :id")
+    Optional<Long> findSubscriptionIdById(@Param("id") Long id);
+
+    @Query("select payment.subscription.id from Payment payment where payment.transactionReference = :txRef")
+    Optional<Long> findSubscriptionIdByTransactionReference(@Param("txRef") String txRef);
+
     @Lock(LockModeType.PESSIMISTIC_WRITE)
     @Query("select payment from Payment payment where payment.id = :id")
     Optional<Payment> findByIdForUpdate(@Param("id") Long id);

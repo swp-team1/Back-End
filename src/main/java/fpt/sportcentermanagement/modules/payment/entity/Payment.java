@@ -2,6 +2,7 @@ package fpt.sportcentermanagement.modules.payment.entity;
 
 import fpt.sportcentermanagement.common.audit.BaseAuditableEntity;
 import fpt.sportcentermanagement.common.enums.PaymentMethod;
+import fpt.sportcentermanagement.common.enums.PaymentProvider;
 import fpt.sportcentermanagement.common.enums.PaymentStatus;
 import fpt.sportcentermanagement.modules.subscription.entity.MemberSubscription;
 import fpt.sportcentermanagement.modules.user.entity.User;
@@ -63,6 +64,10 @@ public class Payment extends BaseAuditableEntity {
     @Enumerated(EnumType.STRING)
     @Column(name = "method", nullable = false, length = 30)
     private PaymentMethod method;
+
+    @Enumerated(EnumType.STRING)
+    @Column(name = "provider", length = 30)
+    private PaymentProvider provider;
 
     @Enumerated(EnumType.STRING)
     @Column(name = "status", nullable = false, length = 30)

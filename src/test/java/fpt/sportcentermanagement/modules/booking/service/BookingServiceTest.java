@@ -26,7 +26,9 @@ import org.mockito.junit.jupiter.MockitoExtension;
 import org.springframework.http.HttpStatus;
 
 import java.time.LocalDate;
+import java.time.LocalDateTime;
 import java.time.LocalTime;
+import java.time.ZoneId;
 import java.util.Optional;
 
 import static org.assertj.core.api.Assertions.assertThat;
@@ -235,5 +237,38 @@ class BookingServiceTest {
         assertThatThrownBy(() -> bookingService.createBooking(
                 MEMBER_ID, new CreateBookingRequest(SESSION_ID, SUBSCRIPTION_ID)))
                 .isInstanceOfSatisfying(BusinessException.class, e -> assertThat(e.getStatus()).isEqualTo(HttpStatus.CONFLICT));
+    }
+
+    @Test
+    void enforcesBr07TwelveHourCancelCutoffForMembersAndAllowsStaffOverride() {
+        ZoneId zone = ZoneId.of("Asia/Ho_Chi_Minh");
+        LocalDateTime soonStart = LocalDateTime.now(zone).plusHours(6);
+        session.setSessionDate(soonStart.toLocalDate());
+        session.setStartTime(soonStart.toLocalTime().withSecond(0).withNano(0));
+        session.setEndTime(session.getStartTime().plusHours(1));
+        session.setCurrentBookings(1);
+
+        ClassBooking booking = new ClassBooking();
+        booking.setId(77L);
+        booking.setClassSession(session);
+        booking.setMember(subscription.getMember());
+        booking.setSubscription(subscription);
+        booking.setStatus(BookingStatus.CONFIRMED);
+        booking.setCreditStatus(BookingCreditStatus.DEDUCTED);
+
+        when(bookingRepository.findByIdForUpdate(77L)).thenReturn(Optional.of(booking));
+        when(bookingRepository.save(any(ClassBooking.class))).thenAnswer(inv -> inv.getArgument(0));
+
+        assertThatThrownBy(() -> bookingService.cancelBooking(MEMBER_ID, 77L, "Too late"))
+                .isInstanceOfSatisfying(BusinessException.class, ex -> {
+                    assertThat(ex.getStatus()).isEqualTo(HttpStatus.CONFLICT);
+                    assertThat(ex.getMessage()).contains("12h");
+                });
+        assertThat(subscription.getRemainingSessions()).isEqualTo(2);
+
+        BookingResponse staffCancelled = bookingService.cancelBookingByStaff(99L, 77L, "Counter override");
+        assertThat(staffCancelled.status()).isEqualTo(BookingStatus.CANCELLED);
+        assertThat(staffCancelled.creditStatus()).isEqualTo(BookingCreditStatus.REFUNDED);
+        assertThat(subscription.getRemainingSessions()).isEqualTo(3);
     }
 }
