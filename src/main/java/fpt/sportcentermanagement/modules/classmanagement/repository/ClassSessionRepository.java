@@ -34,6 +34,35 @@ public interface ClassSessionRepository extends JpaRepository<ClassSession, Long
     @EntityGraph(attributePaths = {"sportClass", "sportClass.discipline", "coach", "substituteCoach", "room", "scheduleRule"})
     Optional<ClassSession> findByIdAndDeletedAtIsNull(Long id);
 
+    @Lock(LockModeType.PESSIMISTIC_WRITE)
+    @Query("""
+            select session from ClassSession session
+            where session.sportClass.id = :sportClassId
+              and session.status = :status
+              and session.deletedAt is null
+              and session.sessionDate >= :fromDate
+            order by session.sessionDate, session.startTime, session.id
+            """)
+    List<ClassSession> findUpcomingSessionsForSportClassForUpdate(
+            @Param("sportClassId") Long sportClassId,
+            @Param("status") ClassSessionStatus status,
+            @Param("fromDate") LocalDate fromDate
+    );
+
+    @Query("""
+            select session.id from ClassSession session
+            where session.scheduleRule.id = :ruleId
+              and session.status = :status
+              and session.deletedAt is null
+              and session.sessionDate >= :fromDate
+            order by session.sessionDate, session.startTime, session.id
+            """)
+    List<Long> findUpcomingSessionIdsByScheduleRule(
+            @Param("ruleId") Long ruleId,
+            @Param("status") ClassSessionStatus status,
+            @Param("fromDate") LocalDate fromDate
+    );
+
     boolean existsBySportClassIdAndSessionDateAndStartTimeAndDeletedAtIsNull(
             Long sportClassId, LocalDate sessionDate, LocalTime startTime
     );

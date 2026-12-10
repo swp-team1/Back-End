@@ -202,8 +202,16 @@ public class BookingService {
             boolean isStaff,
             Long bookingId,
             String reason) {
+        ClassBooking bookingSnapshot = bookingRepository.findById(bookingId)
+                .orElseThrow(() -> new ResourceNotFoundException("Booking", bookingId));
+        Long sessionId = bookingSnapshot.getClassSession().getId();
+        ClassSession session = classSessionRepository.findByIdForUpdate(sessionId)
+                .orElseThrow(() -> new ResourceNotFoundException("Class session", sessionId));
         ClassBooking booking = bookingRepository.findByIdForUpdate(bookingId)
                 .orElseThrow(() -> new ResourceNotFoundException("Booking", bookingId));
+        if (!sessionId.equals(booking.getClassSession().getId())) {
+            throw new BusinessException(HttpStatus.CONFLICT, "Booking changed concurrently; retry cancellation");
+        }
 
         if (!isStaff && !Objects.equals(booking.getMember().getId(), expectedMemberId)) {
             throw new ResourceNotFoundException("Booking", bookingId);
@@ -212,8 +220,6 @@ public class BookingService {
             throw new BusinessException(HttpStatus.CONFLICT, "Booking is already cancelled");
         }
 
-        ClassSession session = classSessionRepository.findByIdForUpdate(booking.getClassSession().getId())
-                .orElseThrow(() -> new ResourceNotFoundException("Class session", booking.getClassSession().getId()));
         LocalDateTime sessionStart = LocalDateTime.of(session.getSessionDate(), session.getStartTime());
         LocalDateTime nowCenter = LocalDateTime.now(centerZone);
         if (!sessionStart.isAfter(nowCenter)) {

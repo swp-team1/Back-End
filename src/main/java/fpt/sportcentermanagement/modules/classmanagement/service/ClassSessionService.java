@@ -34,12 +34,17 @@ import org.springframework.transaction.annotation.Transactional;
 import java.time.DayOfWeek;
 import java.time.Instant;
 import java.time.LocalDate;
+import java.time.LocalDateTime;
 import java.time.LocalTime;
 import java.time.ZoneId;
 import java.time.temporal.TemporalAdjusters;
 import java.util.ArrayList;
+import java.util.Comparator;
 import java.util.List;
+import java.util.Map;
 import java.util.Objects;
+import java.util.TreeMap;
+import java.util.TreeSet;
 
 @Service
 public class ClassSessionService {
@@ -142,7 +147,7 @@ public class ClassSessionService {
     public ClassSessionResponse create(ClassSessionRequest request) {
         validateTimeRange(request.startTime(), request.endTime());
 
-        SportClass sportClass = sportClassRepository.findByIdAndDeletedAtIsNull(request.sportClassId())
+        SportClass sportClass = sportClassRepository.findByIdForUpdateAndDeletedAtIsNull(request.sportClassId())
                 .filter(sc -> Boolean.TRUE.equals(sc.getIsActive()))
                 .orElseThrow(() -> new BusinessException(HttpStatus.BAD_REQUEST, "Active sport class not found"));
         Room room = roomRepository.findByIdAndDeletedAtIsNull(request.roomId())
@@ -190,12 +195,39 @@ public class ClassSessionService {
     @Transactional
     public ClassSessionResponse update(Long id, Long actorId, ClassSessionRequest request) {
         validateTimeRange(request.startTime(), request.endTime());
+        ClassSession snapshot = sessionRepository.findByIdAndDeletedAtIsNull(id)
+                .orElseThrow(() -> new ResourceNotFoundException("Class session", id));
+        Long snapshotSportClassId = snapshot.getSportClass().getId();
+        SportClass sportClass = null;
+        for (Long sportClassId : new TreeSet<>(List.of(snapshotSportClassId, request.sportClassId()))) {
+            SportClass lockedSportClass = sportClassRepository.findByIdForUpdateAndDeletedAtIsNull(sportClassId)
+                    .orElseThrow(() -> new ResourceNotFoundException("Sport class", sportClassId));
+            if (sportClassId.equals(request.sportClassId())) {
+                sportClass = lockedSportClass;
+            }
+        }
         ClassSession session = sessionRepository.findByIdForUpdate(id)
                 .orElseThrow(() -> new ResourceNotFoundException("Class session", id));
+        if (!snapshotSportClassId.equals(session.getSportClass().getId())) {
+            throw new BusinessException(HttpStatus.CONFLICT, "Class session changed concurrently; retry the update");
+        }
+        if (!Boolean.TRUE.equals(sportClass.getIsActive())) {
+            throw new BusinessException(HttpStatus.BAD_REQUEST, "Active sport class not found");
+        }
+        LocalDateTime existingSessionStart = LocalDateTime.of(session.getSessionDate(), session.getStartTime());
+        if (!existingSessionStart.isAfter(LocalDateTime.now(centerZone))) {
+            throw new BusinessException(HttpStatus.CONFLICT, "Past or started class sessions cannot be updated");
+        }
+        LocalDateTime requestedSessionStart = LocalDateTime.of(request.sessionDate(), request.startTime());
+        if (!requestedSessionStart.isAfter(LocalDateTime.now(centerZone))) {
+            throw new BusinessException(HttpStatus.CONFLICT, "Class sessions cannot be moved to the past");
+        }
+        if (session.getStatus() == ClassSessionStatus.CANCELLED
+                && request.status() != null
+                && request.status() != ClassSessionStatus.CANCELLED) {
+            throw new BusinessException(HttpStatus.CONFLICT, "Cancelled class sessions cannot be reopened");
+        }
 
-        SportClass sportClass = sportClassRepository.findByIdAndDeletedAtIsNull(request.sportClassId())
-                .filter(sc -> Boolean.TRUE.equals(sc.getIsActive()))
-                .orElseThrow(() -> new BusinessException(HttpStatus.BAD_REQUEST, "Active sport class not found"));
         Room room = roomRepository.findByIdAndDeletedAtIsNull(request.roomId())
                 .filter(r -> Boolean.TRUE.equals(r.getIsActive()))
                 .orElseThrow(() -> new BusinessException(HttpStatus.BAD_REQUEST, "Active room not found"));
@@ -273,6 +305,30 @@ public class ClassSessionService {
         sessionRepository.save(session);
     }
 
+    @Transactional
+    public int cancelFutureSessionsForRule(Long ruleId, Long actorId) {
+        LocalDateTime now = LocalDateTime.now(centerZone);
+        List<Long> sessionIds = sessionRepository.findUpcomingSessionIdsByScheduleRule(
+                ruleId,
+                ClassSessionStatus.SCHEDULED,
+                now.toLocalDate()
+        );
+        int cancelledCount = 0;
+        for (Long sessionId : sessionIds) {
+            ClassSession session = sessionRepository.findByIdForUpdate(sessionId)
+                    .orElseThrow(() -> new ResourceNotFoundException("Class session", sessionId));
+            if (session.getStatus() != ClassSessionStatus.SCHEDULED
+                    || !LocalDateTime.of(session.getSessionDate(), session.getStartTime()).isAfter(now)) {
+                continue;
+            }
+            session.setStatus(ClassSessionStatus.CANCELLED);
+            sessionRepository.save(session);
+            cancelConfirmedBookingsForSession(session, actorId, "Recurring class schedule stopped");
+            cancelledCount++;
+        }
+        return cancelledCount;
+    }
+
     void assertNoScheduleConflicts(
             Long roomId,
             Long coachId,
@@ -296,10 +352,29 @@ public class ClassSessionService {
     }
 
     private void cancelConfirmedBookingsForSession(ClassSession session, Long actorId, String reason) {
-        User actor = actorId != null ? userRepository.findByIdAndDeletedAtIsNull(actorId).orElse(null) : null;
+        User actor = actorId != null
+                ? userRepository.findByIdAndDeletedAtIsNull(actorId)
+                        .orElseThrow(() -> new ResourceNotFoundException("User", actorId))
+                : null;
         List<ClassBooking> bookings = bookingRepository.findByClassSessionIdAndStatusAndDeletedAtIsNull(
-                session.getId(), BookingStatus.CONFIRMED
-        );
+                        session.getId(), BookingStatus.CONFIRMED
+                ).stream()
+                .sorted(Comparator.comparing(ClassBooking::getId))
+                .map(booking -> bookingRepository.findByIdForUpdate(booking.getId())
+                        .orElseThrow(() -> new ResourceNotFoundException("Booking", booking.getId())))
+                .filter(booking -> booking.getStatus() == BookingStatus.CONFIRMED)
+                .toList();
+        Map<Long, MemberSubscription> subscriptions = new TreeMap<>();
+        bookings.stream()
+                .filter(booking -> booking.getCreditStatus() == BookingCreditStatus.DEDUCTED)
+                .map(booking -> booking.getSubscription().getId())
+                .distinct()
+                .sorted()
+                .forEach(subscriptionId -> subscriptions.put(
+                        subscriptionId,
+                        subscriptionRepository.findByIdForUpdate(subscriptionId)
+                                .orElseThrow(() -> new ResourceNotFoundException("Subscription", subscriptionId))
+                ));
         Instant now = Instant.now();
         for (ClassBooking booking : bookings) {
             booking.setStatus(BookingStatus.CANCELLED);
@@ -307,9 +382,8 @@ public class ClassSessionService {
             booking.setCancelledBy(actor);
             booking.setCancellationReason(reason);
             if (booking.getCreditStatus() == BookingCreditStatus.DEDUCTED) {
-                MemberSubscription sub = subscriptionRepository.findByIdForUpdate(booking.getSubscription().getId())
-                        .orElse(null);
-                if (sub != null && sub.getRemainingSessions() != null) {
+                MemberSubscription sub = subscriptions.get(booking.getSubscription().getId());
+                if (sub.getRemainingSessions() != null) {
                     sub.setRemainingSessions(sub.getRemainingSessions() + 1);
                     subscriptionRepository.save(sub);
                 }
@@ -338,16 +412,15 @@ public class ClassSessionService {
     }
 
     private int resolveCapacity(Integer requestedCapacity, SportClass sportClass, Room room) {
-        int capacity = requestedCapacity != null
-                ? requestedCapacity
-                : Math.min(sportClass.getMaxCapacity(), room.getCapacity());
+        int maxCapacity = Math.min(sportClass.getMaxCapacity(), room.getCapacity());
+        int capacity = requestedCapacity != null ? requestedCapacity : maxCapacity;
         if (capacity <= 0) {
             throw new BusinessException(HttpStatus.BAD_REQUEST, "Session capacity must be positive");
         }
-        if (capacity > room.getCapacity()) {
+        if (capacity > maxCapacity) {
             throw new BusinessException(
                     HttpStatus.BAD_REQUEST,
-                    "Session capacity (" + capacity + ") cannot exceed room capacity (" + room.getCapacity() + ")"
+                    "Session capacity (" + capacity + ") cannot exceed class/room limit (" + maxCapacity + ")"
             );
         }
         return capacity;

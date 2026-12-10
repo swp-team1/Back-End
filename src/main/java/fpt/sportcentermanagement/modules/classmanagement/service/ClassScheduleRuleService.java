@@ -87,17 +87,18 @@ public class ClassScheduleRuleService {
     }
 
     @Transactional
-    public void delete(Long ruleId) {
-        ClassScheduleRule rule = ruleRepository.findByIdAndDeletedAtIsNull(ruleId)
+    public void delete(Long ruleId, Long actorId) {
+        ClassScheduleRule rule = ruleRepository.findByIdForUpdateAndDeletedAtIsNull(ruleId)
                 .orElseThrow(() -> new ResourceNotFoundException("Class schedule rule", ruleId));
         rule.setIsActive(Boolean.FALSE);
         rule.softDelete(Instant.now());
         ruleRepository.save(rule);
+        classSessionService.cancelFutureSessionsForRule(ruleId, actorId);
     }
 
     @Transactional
     public List<ClassSessionResponse> generateSessions(Long ruleId, LocalDate fromDate, LocalDate toDate) {
-        ClassScheduleRule rule = ruleRepository.findByIdAndDeletedAtIsNull(ruleId)
+        ClassScheduleRule rule = ruleRepository.findByIdForUpdateAndDeletedAtIsNull(ruleId)
                 .filter(r -> Boolean.TRUE.equals(r.getIsActive()))
                 .orElseThrow(() -> new BusinessException(HttpStatus.BAD_REQUEST, "Active schedule rule not found"));
         if (fromDate == null || toDate == null || toDate.isBefore(fromDate)) {
@@ -112,7 +113,11 @@ public class ClassScheduleRuleService {
                 : toDate;
 
         List<ClassSessionResponse> generated = new ArrayList<>();
-        int capacity = Math.min(rule.getSportClass().getMaxCapacity(), rule.getRoom().getCapacity());
+        SportClass sportClass = sportClassRepository.findByIdForUpdateAndDeletedAtIsNull(
+                        rule.getSportClass().getId()
+                )
+                .orElseThrow(() -> new ResourceNotFoundException("Sport class", rule.getSportClass().getId()));
+        int capacity = Math.min(sportClass.getMaxCapacity(), rule.getRoom().getCapacity());
         for (LocalDate date = effectiveStart; !date.isAfter(effectiveEnd); date = date.plusDays(1)) {
             if (date.getDayOfWeek() != rule.getDayOfWeek()) {
                 continue;
@@ -126,7 +131,7 @@ public class ClassScheduleRuleService {
                     date, rule.getStartTime(), rule.getEndTime(), null
             );
             ClassSession session = new ClassSession();
-            session.setSportClass(rule.getSportClass());
+            session.setSportClass(sportClass);
             session.setScheduleRule(rule);
             session.setCoach(rule.getCoach());
             session.setRoom(rule.getRoom());

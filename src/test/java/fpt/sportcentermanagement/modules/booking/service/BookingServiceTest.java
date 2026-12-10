@@ -325,6 +325,7 @@ class BookingServiceTest {
         booking.setStatus(BookingStatus.CONFIRMED);
         booking.setCreditStatus(BookingCreditStatus.DEDUCTED);
 
+        when(bookingRepository.findById(77L)).thenReturn(Optional.of(booking));
         when(bookingRepository.findByIdForUpdate(77L)).thenReturn(Optional.of(booking));
         when(bookingRepository.save(any(ClassBooking.class))).thenAnswer(inv -> inv.getArgument(0));
 
@@ -354,5 +355,9 @@ class BookingServiceTest {
         assertThatThrownBy(() -> bookingService.cancelBookingByStaff(99L, 77L, "Repeat"))
                 .isInstanceOf(BusinessException.class);
         assertThat(subscription.getRemainingSessions()).isEqualTo(3);
+
+        InOrder lockOrder = inOrder(classSessionRepository, bookingRepository);
+        lockOrder.verify(classSessionRepository).findByIdForUpdate(SESSION_ID);
+        lockOrder.verify(bookingRepository).findByIdForUpdate(77L);
     }
 }

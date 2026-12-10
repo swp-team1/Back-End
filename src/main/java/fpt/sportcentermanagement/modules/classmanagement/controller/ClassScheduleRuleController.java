@@ -5,6 +5,7 @@ import fpt.sportcentermanagement.modules.classmanagement.dto.ClassScheduleRuleRe
 import fpt.sportcentermanagement.modules.classmanagement.dto.ClassScheduleRuleResponse;
 import fpt.sportcentermanagement.modules.classmanagement.dto.ClassSessionResponse;
 import fpt.sportcentermanagement.modules.classmanagement.service.ClassScheduleRuleService;
+import fpt.sportcentermanagement.security.UserPrincipal;
 import io.swagger.v3.oas.annotations.Operation;
 import io.swagger.v3.oas.annotations.tags.Tag;
 import jakarta.validation.Valid;
@@ -12,6 +13,7 @@ import org.springframework.format.annotation.DateTimeFormat;
 import org.springframework.http.HttpStatus;
 import org.springframework.http.ResponseEntity;
 import org.springframework.security.access.prepost.PreAuthorize;
+import org.springframework.security.core.annotation.AuthenticationPrincipal;
 import org.springframework.web.bind.annotation.DeleteMapping;
 import org.springframework.web.bind.annotation.GetMapping;
 import org.springframework.web.bind.annotation.PathVariable;
@@ -66,8 +68,10 @@ public class ClassScheduleRuleController {
     @DeleteMapping("/{ruleId}")
     @PreAuthorize("hasRole('MANAGER')")
     @Operation(summary = "Soft-delete a schedule rule (MANAGER only)")
-    public ResponseEntity<ApiResponse<Void>> delete(@PathVariable Long ruleId) {
-        ruleService.delete(ruleId);
+    public ResponseEntity<ApiResponse<Void>> delete(
+            @AuthenticationPrincipal UserPrincipal principal,
+            @PathVariable Long ruleId) {
+        ruleService.delete(ruleId, principal.getId());
         return ResponseEntity.ok(ApiResponse.success("Schedule rule deleted", null));
     }
 }
