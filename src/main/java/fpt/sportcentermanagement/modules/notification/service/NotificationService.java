@@ -1,6 +1,8 @@
 package fpt.sportcentermanagement.modules.notification.service;
 
 import fpt.sportcentermanagement.common.enums.NotificationType;
+import fpt.sportcentermanagement.common.enums.AccountStatus;
+import fpt.sportcentermanagement.common.enums.UserRole;
 import fpt.sportcentermanagement.common.exception.ResourceNotFoundException;
 import fpt.sportcentermanagement.modules.notification.dto.NotificationResponse;
 import fpt.sportcentermanagement.modules.notification.entity.Notification;
@@ -36,6 +38,21 @@ public class NotificationService {
         notification.setMessage(message);
         notification.setIsRead(false);
         notificationRepository.save(notification);
+    }
+
+    @Transactional
+    public int createForRole(UserRole role, NotificationType type, String title, String message) {
+        var recipients = userRepository.findByRoleAndAccountStatusAndDeletedAtIsNull(role, AccountStatus.ACTIVE);
+        for (var recipient : recipients) {
+            Notification notification = new Notification();
+            notification.setRecipient(recipient);
+            notification.setType(type);
+            notification.setTitle(title);
+            notification.setMessage(message);
+            notification.setIsRead(false);
+            notificationRepository.save(notification);
+        }
+        return recipients.size();
     }
 
     @Transactional(readOnly = true)

@@ -10,6 +10,8 @@ import org.springframework.data.jpa.repository.Query;
 import org.springframework.data.repository.query.Param;
 
 import java.time.Instant;
+import java.time.LocalDate;
+import java.time.LocalTime;
 import java.util.List;
 import java.util.Optional;
 
@@ -23,6 +25,26 @@ public interface ClassBookingRepository extends JpaRepository<ClassBooking, Long
             Long classSessionId,
             Long memberId,
             BookingStatus status
+    );
+
+    @Query("""
+            select case when count(booking) > 0 then true else false end
+            from ClassBooking booking
+            where booking.member.id = :memberId
+              and booking.status = :status
+              and booking.deletedAt is null
+              and booking.classSession.deletedAt is null
+              and booking.classSession.status = fpt.sportcentermanagement.common.enums.ClassSessionStatus.SCHEDULED
+              and booking.classSession.sessionDate = :sessionDate
+              and booking.classSession.startTime < :sessionEnd
+              and booking.classSession.endTime > :sessionStart
+            """)
+    boolean existsOverlappingBooking(
+            @Param("memberId") Long memberId,
+            @Param("status") BookingStatus status,
+            @Param("sessionDate") LocalDate sessionDate,
+            @Param("sessionStart") LocalTime sessionStart,
+            @Param("sessionEnd") LocalTime sessionEnd
     );
 
     @Query("""

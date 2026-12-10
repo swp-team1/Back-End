@@ -82,12 +82,18 @@ public class MemberSubscriptionService {
 
     @Transactional
     public SubscriptionResponse renewSubscriptionByStaff(Long subscriptionId, Long expectedMemberId) {
-        MemberSubscription current = subscriptionRepository.findByIdForUpdate(subscriptionId)
+        MemberSubscription snapshot = subscriptionRepository.findById(subscriptionId)
                 .orElseThrow(() -> new ResourceNotFoundException("Subscription", subscriptionId));
-        if (expectedMemberId != null && !current.getMember().getId().equals(expectedMemberId)) {
+        Long memberId = snapshot.getMember().getId();
+        if (expectedMemberId != null && !memberId.equals(expectedMemberId)) {
             throw new ResourceNotFoundException("Subscription", subscriptionId);
         }
-        User member = lockMember(current.getMember().getId());
+        User member = lockMember(memberId);
+        MemberSubscription current = subscriptionRepository.findByIdForUpdate(subscriptionId)
+                .orElseThrow(() -> new ResourceNotFoundException("Subscription", subscriptionId));
+        if (!current.getMember().getId().equals(member.getId())) {
+            throw new ResourceNotFoundException("Subscription", subscriptionId);
+        }
         return renewLockedSubscription(member, current);
     }
 

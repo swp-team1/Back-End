@@ -5,8 +5,11 @@ import fpt.sportcentermanagement.common.enums.PaymentMethod;
 import fpt.sportcentermanagement.common.enums.PaymentProvider;
 import fpt.sportcentermanagement.common.enums.PaymentStatus;
 import fpt.sportcentermanagement.common.enums.SubscriptionStatus;
+import fpt.sportcentermanagement.common.enums.UserRole;
 import fpt.sportcentermanagement.common.exception.BusinessException;
 import fpt.sportcentermanagement.common.exception.ResourceNotFoundException;
+import fpt.sportcentermanagement.modules.audit.entity.AuditLog;
+import fpt.sportcentermanagement.modules.audit.repository.AuditLogRepository;
 import fpt.sportcentermanagement.modules.invoice.service.InvoiceService;
 import fpt.sportcentermanagement.modules.notification.service.NotificationService;
 import fpt.sportcentermanagement.modules.payment.dto.CreateOnlineCheckoutRequest;
@@ -29,6 +32,7 @@ import org.springframework.transaction.annotation.Transactional;
 import java.math.BigDecimal;
 import java.time.Duration;
 import java.time.Instant;
+import java.util.Map;
 import java.util.Objects;
 
 @Service
@@ -37,6 +41,7 @@ public class PaymentTransactionService {
     private static final Logger log = LoggerFactory.getLogger(PaymentTransactionService.class);
 
     private final PaymentRepository paymentRepository;
+    private final AuditLogRepository auditLogRepository;
     private final MemberSubscriptionRepository subscriptionRepository;
     private final UserRepository userRepository;
     private final PayosGateway payosGateway;
@@ -49,6 +54,7 @@ public class PaymentTransactionService {
 
     public PaymentTransactionService(
             PaymentRepository paymentRepository,
+            AuditLogRepository auditLogRepository,
             MemberSubscriptionRepository subscriptionRepository,
             UserRepository userRepository,
             PayosGateway payosGateway,
@@ -56,6 +62,7 @@ public class PaymentTransactionService {
             NotificationService notificationService,
             MemberSubscriptionService memberSubscriptionService) {
         this.paymentRepository = paymentRepository;
+        this.auditLogRepository = auditLogRepository;
         this.subscriptionRepository = subscriptionRepository;
         this.userRepository = userRepository;
         this.payosGateway = payosGateway;
@@ -136,6 +143,19 @@ public class PaymentTransactionService {
         payment.setPaidAt(Instant.now());
         payment.setReceivedBy(staff);
         payment = paymentRepository.saveAndFlush(payment);
+        AuditLog auditLog = new AuditLog();
+        auditLog.setActor(staff);
+        auditLog.setAction("RECORD_OFFLINE_PAYMENT");
+        auditLog.setEntityType("Payment");
+        auditLog.setEntityId(payment.getId());
+        auditLog.setOldData(Map.of("status", PaymentStatus.PENDING.name()));
+        auditLog.setNewData(Map.of(
+                "status", PaymentStatus.PAID.name(),
+                "paymentMethod", payment.getMethod().name(),
+                "amount", payment.getAmount().toPlainString(),
+                "receivedById", staffId
+        ));
+        auditLogRepository.save(auditLog);
         completeSuccessfulPayment(payment, subscription);
         return PaymentResponse.from(payment);
     }
@@ -187,8 +207,16 @@ public class PaymentTransactionService {
             if (payment.getStatus() != PaymentStatus.PENDING) {
                 return;
             }
+            if (paymentLinkId != null && payment.getTransactionReference() == null) {
+                payment.setTransactionReference(paymentLinkId);
+            }
+            if (!payosGateway.isCheckoutClosed(payment.getId(), payment.getAmount(), paymentLinkId)) {
+                paymentRepository.save(payment);
+                return;
+            }
             payment.setStatus(PaymentStatus.FAILED);
             payment.setFailureReason("PayOS payment was not completed");
+            payment.setCancelledAt(Instant.now());
             paymentRepository.save(payment);
             notificationService.create(
                     subscription.getMember().getId(),
@@ -200,7 +228,10 @@ public class PaymentTransactionService {
             return;
         }
 
-        boolean paymentClosed = payment.getStatus() != PaymentStatus.PENDING;
+        boolean paymentAwaitingPayosSettlement = payment.getStatus() == PaymentStatus.RECONCILIATION_REQUIRED
+                && payment.getFailureReason() != null
+                && payment.getFailureReason().startsWith("PayOS reports that the payment was already completed");
+        boolean paymentClosed = payment.getStatus() != PaymentStatus.PENDING && !paymentAwaitingPayosSettlement;
         boolean subscriptionAlreadyHandled = subscription.getStatus() != SubscriptionStatus.PENDING_PAYMENT
                 || paymentRepository.existsBySubscriptionIdAndStatus(subscription.getId(), PaymentStatus.PAID);
         if (paymentClosed || subscriptionAlreadyHandled) {
@@ -211,22 +242,33 @@ public class PaymentTransactionService {
                     payment.getStatus(),
                     subscription.getStatus()
             );
-            if (payment.getStatus() == PaymentStatus.PENDING) {
-                payment.setStatus(PaymentStatus.FAILED);
-            }
+            payment.setStatus(PaymentStatus.RECONCILIATION_REQUIRED);
+            String lateNote = "Late PayOS confirmation received; refund required";
+            boolean alreadyNotified = payment.getFailureReason() != null
+                    && payment.getFailureReason().contains(lateNote);
             payment.setFailureReason(appendFailureNote(
                     payment.getFailureReason(),
-                    "Late PayOS confirmation received; refund required"
+                    lateNote
             ));
             paymentRepository.save(payment);
-            notificationService.create(
-                    subscription.getMember().getId(),
-                    NotificationType.PAYMENT_FAILED,
-                    "Late online payment received",
-                    "A late PayOS payment for subscription " + subscription.getId()
-                            + " was received after the payment closed or subscription was already settled. "
-                            + "Please contact support/reception for reconciliation or refund."
-            );
+            if (!alreadyNotified) {
+                String message = "A late PayOS payment for subscription " + subscription.getId()
+                        + " was received after the payment closed or subscription was already settled. "
+                        + "Reconcile the account and refund if needed.";
+                notificationService.create(
+                        subscription.getMember().getId(),
+                        NotificationType.PAYMENT_FAILED,
+                        "Late online payment received",
+                        message
+                );
+                notificationService.createForRole(
+                        UserRole.MANAGER,
+                        NotificationType.PAYMENT_RECONCILIATION_REQUIRED,
+                        "Late payment requires reconciliation",
+                        "Payment " + payment.getId() + " for subscription " + subscription.getId()
+                                + " arrived after closure/settlement. Reconcile and refund if needed."
+                );
+            }
             return;
         }
 
@@ -267,14 +309,46 @@ public class PaymentTransactionService {
             payment.setExpiresAt(Instant.now().plus(Duration.ofMinutes(Math.max(1L, pendingExpirationMinutes))));
         }
         try {
-            PayosGateway.CheckoutLink checkout = payosGateway.findCheckout(payment.getId(), payment.getAmount())
-                    .orElseGet(() -> payosGateway.createCheckout(
-                            payment.getId(),
-                            payment.getAmount(),
-                            subscription.getMembershipPackage().getName(),
-                            payment.getExpiresAt()
-                    ));
+            var existingCheckout = payosGateway.findCheckout(payment.getId(), payment.getAmount());
+            if (existingCheckout.isEmpty()
+                    && (payment.getTransactionReference() != null || payment.getCheckoutUrl() != null)) {
+                return new OnlineCheckoutResult(PaymentResponse.from(payment), false);
+            }
+            PayosGateway.CheckoutLink checkout = existingCheckout.orElseGet(() -> payosGateway.createCheckout(
+                    payment.getId(),
+                    payment.getAmount(),
+                    subscription.getMembershipPackage().getName(),
+                    payment.getExpiresAt()
+            ));
             payment.setTransactionReference(checkout.paymentLinkId());
+            if ("PAID".equalsIgnoreCase(checkout.status())) {
+                payment.setStatus(PaymentStatus.RECONCILIATION_REQUIRED);
+                payment.setFailureReason("PayOS reports that the payment was already completed");
+                paymentRepository.save(payment);
+                notificationService.createForRole(
+                        UserRole.MANAGER,
+                        NotificationType.PAYMENT_RECONCILIATION_REQUIRED,
+                        "PayOS payment requires reconciliation",
+                        "PayOS reports payment " + payment.getId() + " as paid while the local record is not settled. "
+                                + "Verify the transaction before allowing another payment."
+                );
+                return new OnlineCheckoutResult(PaymentResponse.from(payment), false);
+            }
+            if ("CANCELLED".equalsIgnoreCase(checkout.status())
+                    || "EXPIRED".equalsIgnoreCase(checkout.status())) {
+                payment.setStatus(PaymentStatus.FAILED);
+                payment.setCancelledAt(Instant.now());
+                payment.setFailureReason("PayOS payment link is " + checkout.status().toLowerCase());
+                paymentRepository.save(payment);
+                notificationService.create(
+                        subscription.getMember().getId(),
+                        NotificationType.PAYMENT_FAILED,
+                        "Payment was not completed",
+                        "Your online payment for subscription " + subscription.getId()
+                                + " was not completed."
+                );
+                return new OnlineCheckoutResult(PaymentResponse.from(payment), true);
+            }
             payment.setCheckoutUrl(checkout.checkoutUrl());
             paymentRepository.save(payment);
             return new OnlineCheckoutResult(PaymentResponse.from(payment), true);
@@ -306,6 +380,15 @@ public class PaymentTransactionService {
             throw new BusinessException(
                     HttpStatus.CONFLICT,
                     "A pending payment already exists for this subscription"
+            );
+        }
+        if (paymentRepository.existsBySubscriptionIdAndStatus(
+                subscriptionId,
+                PaymentStatus.RECONCILIATION_REQUIRED
+        )) {
+            throw new BusinessException(
+                    HttpStatus.CONFLICT,
+                    "A payment for this subscription requires gateway reconciliation"
             );
         }
     }

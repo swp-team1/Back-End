@@ -108,7 +108,7 @@ public class PayosGateway {
                     || response.data().amount().longValue() != amountVnd) {
                 throw new BusinessException(HttpStatus.BAD_GATEWAY, "PayOS returned an invalid checkout response");
             }
-            return new CheckoutLink(response.data().paymentLinkId(), response.data().checkoutUrl());
+            return new CheckoutLink(response.data().paymentLinkId(), response.data().checkoutUrl(), "PENDING");
         } catch (RestClientException ex) {
             throw new BusinessException(HttpStatus.BAD_GATEWAY, "PayOS checkout request failed");
         }
@@ -135,21 +135,34 @@ public class PayosGateway {
                     ? data.path("amount").longValue()
                     : null;
             String paymentLinkId = data.path("id").asText();
+            String status = data.path("status").asText();
             if (responseOrderCode == null || responseOrderCode.longValue() != orderCode.longValue()
                     || responseAmount == null || responseAmount.longValue() != toVnd(expectedAmount)
-                    || paymentLinkId.isBlank()) {
+                    || paymentLinkId.isBlank() || status.isBlank()) {
                 throw new BusinessException(HttpStatus.BAD_GATEWAY, "PayOS payment-link details do not match the order");
             }
             String checkoutUrl = data.path("checkoutUrl").asText();
             if (checkoutUrl.isBlank()) {
                 checkoutUrl = "https://pay.payos.vn/web/" + paymentLinkId;
             }
-            return Optional.of(new CheckoutLink(paymentLinkId, checkoutUrl));
+            return Optional.of(new CheckoutLink(paymentLinkId, checkoutUrl, status));
         } catch (HttpClientErrorException.NotFound ex) {
             return Optional.empty();
         } catch (RestClientException ex) {
             throw new BusinessException(HttpStatus.BAD_GATEWAY, "PayOS payment-link lookup failed");
         }
+    }
+
+    public boolean isCheckoutClosed(Long orderCode, BigDecimal expectedAmount, String expectedPaymentLinkId) {
+        Optional<CheckoutLink> checkout = findCheckout(orderCode, expectedAmount);
+        if (checkout.isEmpty()) {
+            return false;
+        }
+        CheckoutLink link = checkout.get();
+        if (expectedPaymentLinkId != null && !expectedPaymentLinkId.equals(link.paymentLinkId())) {
+            throw new BusinessException(HttpStatus.CONFLICT, "PayOS payment-link details do not match the webhook");
+        }
+        return isTerminalClosedStatus(link.status());
     }
 
     public CancelOutcome cancelPayment(Long orderCode, String cancellationReason) {
@@ -170,7 +183,6 @@ public class PayosGateway {
             if (response == null) {
                 throw new BusinessException(HttpStatus.BAD_GATEWAY, "PayOS cancel request returned an empty response");
             }
-            String code = response.path("code").asText("");
             String status = response.path("data").path("status").asText("");
             if ("PAID".equalsIgnoreCase(status)) {
                 return CancelOutcome.ALREADY_PAID;
@@ -178,17 +190,21 @@ public class PayosGateway {
             if ("EXPIRED".equalsIgnoreCase(status)) {
                 return CancelOutcome.ALREADY_CLOSED;
             }
-            if ("00".equals(code) || "CANCELLED".equalsIgnoreCase(status)) {
+            if ("CANCELLED".equalsIgnoreCase(status)) {
                 return CancelOutcome.CANCELLED;
             }
             return resolveExistingStatusOutcome(orderCode);
         } catch (HttpClientErrorException.NotFound ex) {
-            return CancelOutcome.ALREADY_CLOSED;
+            return resolveExistingStatusOutcome(orderCode);
         } catch (HttpClientErrorException ex) {
             return resolveExistingStatusOutcome(orderCode);
         } catch (RestClientException ex) {
             throw new BusinessException(HttpStatus.BAD_GATEWAY, "PayOS cancel request failed");
         }
+    }
+
+    private boolean isTerminalClosedStatus(String status) {
+        return "CANCELLED".equalsIgnoreCase(status) || "EXPIRED".equalsIgnoreCase(status);
     }
 
     private CancelOutcome resolveExistingStatusOutcome(Long orderCode) {
@@ -287,7 +303,10 @@ public class PayosGateway {
         SKIPPED_UNCONFIGURED
     }
 
-    public record CheckoutLink(String paymentLinkId, String checkoutUrl) {
+    public record CheckoutLink(String paymentLinkId, String checkoutUrl, String status) {
+        public CheckoutLink(String paymentLinkId, String checkoutUrl) {
+            this(paymentLinkId, checkoutUrl, "PENDING");
+        }
     }
 
     private record PayosCreateResponse(String code, PayosCreateData data) {

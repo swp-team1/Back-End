@@ -143,6 +143,7 @@ The harness writes JUnit XML under `target/surefire-reports` and a JSON summary 
 - Anyone can list active packages at `GET /api/v1/membership-packages`. Center Managers can list all non-deleted packages at `GET /api/v1/membership-packages/manage`, create and update packages with `POST` / `PUT /api/v1/membership-packages[/{id}]`, and soft-delete with `DELETE /api/v1/membership-packages/{id}`.
 - Members create a pending subscription with `POST /api/v1/subscriptions`, then start PayOS checkout with `POST /api/v1/payments/online/checkout` using an `idempotencyKey`. To renew an active or expired subscription, use `POST /api/v1/subscriptions/{subscriptionId}/renew`; the new period starts after the latest unexpired active/scheduled period. Only one unpaid subscription per member is allowed at a time.
 - Center Managers and Receptionists record cash or bank-transfer payments at `POST /api/v1/payments/offline`. Both successful online and offline payments activate the subscription and issue one invoice in the same database transaction.
+- Payment responses expose `canRetryOnline` and `canPayOffline`; clients must not offer offline collection while an online attempt is pending or `RECONCILIATION_REQUIRED`. PayOS checkout returns `202 Accepted` when link state is uncertain. VNPAY code `07` and late confirmations require Manager reconciliation; local cancellation does not mark VNPAY attempts failed.
 - A paid renewal for a future period is marked `SCHEDULED` until its start date. The daily job controlled by `SUBSCRIPTION_EXPIRY_CRON` activates scheduled periods and marks subscriptions `EXPIRED` after their end date, notifying members for both transitions.
 - Members read payments and invoices under `/api/v1/payments/me` and `/api/v1/invoices/me`.
 - Members create support tickets at `/api/v1/support-requests`; staff list and transition them through `OPEN`, `IN_PROGRESS`, `RESOLVED`, and `CLOSED`. Resolving a ticket requires a resolution note.
@@ -150,6 +151,7 @@ The harness writes JUnit XML under `target/surefire-reports` and a JSON summary 
 - Center Managers can query `GET /api/v1/reports/revenue?startDate=YYYY-MM-DD&endDate=YYYY-MM-DD`. Paid revenue and transactions use payment timestamps; confirmed bookings use booking timestamps. Dates use `APP_CENTER_TIME_ZONE` and the range is limited to 366 days.
 
 The payment entity adds `checkout_url`. Development Hibernate updates this column automatically; before deploying with the `prod` profile, apply [`V1__add_payment_checkout_url.sql`](./src/main/resources/db/manual/V1__add_payment_checkout_url.sql) to the existing database.
+Payment reconciliation notifications add a value to the notification-type constraint; apply [`V4__payment_reconciliation_notifications.sql`](./src/main/resources/db/manual/V4__payment_reconciliation_notifications.sql) before deploying this version with the `prod` profile.
 
 ## 14. Attendance, training, and AI APIs
 

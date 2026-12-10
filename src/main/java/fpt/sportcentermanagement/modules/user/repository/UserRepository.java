@@ -26,6 +26,8 @@ public interface UserRepository extends JpaRepository<User, Long>, JpaSpecificat
 
     boolean existsByEmailIgnoreCase(String email);
 
+    List<User> findByRoleAndAccountStatusAndDeletedAtIsNull(UserRole role, AccountStatus accountStatus);
+
     long countByRoleAndAccountStatusAndDeletedAtIsNull(UserRole role, AccountStatus accountStatus);
 
     @Query("""

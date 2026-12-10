@@ -111,6 +111,13 @@ public class BookingService {
     }
 
     private BookingResponse doCreateBooking(Long memberId, Long actorId, Long classSessionId, Long subscriptionId) {
+        if (userRepository != null) {
+            User member = userRepository.findByIdForUpdateAndDeletedAtIsNull(memberId)
+                    .orElseThrow(() -> new ResourceNotFoundException("Member", memberId));
+            if (member.getRole() != UserRole.MEMBER) {
+                throw new ResourceNotFoundException("Member", memberId);
+            }
+        }
         ClassSession session = classSessionRepository.findByIdForUpdate(classSessionId)
                 .orElseThrow(() -> new ResourceNotFoundException("Class session", classSessionId));
         MemberSubscription subscription = subscriptionRepository.findByIdForUpdate(subscriptionId)
@@ -146,6 +153,15 @@ public class BookingService {
                 BookingStatus.CONFIRMED
         )) {
             throw new BusinessException(HttpStatus.CONFLICT, "Member already has an active booking for this session");
+        }
+        if (bookingRepository.existsOverlappingBooking(
+                memberId,
+                BookingStatus.CONFIRMED,
+                session.getSessionDate(),
+                session.getStartTime(),
+                session.getEndTime()
+        )) {
+            throw new BusinessException(HttpStatus.CONFLICT, "Member already has a booking that overlaps this session");
         }
         if (session.getCurrentBookings() >= session.getCapacity()) {
             throw new BusinessException(HttpStatus.CONFLICT, "Class session is full");
@@ -203,7 +219,7 @@ public class BookingService {
         if (!sessionStart.isAfter(nowCenter)) {
             throw new BusinessException(HttpStatus.CONFLICT, "Cannot cancel booking after the class session has started");
         }
-        if (!isStaff && cancelCutoffHours > 0 && nowCenter.isAfter(sessionStart.minusHours(cancelCutoffHours))) {
+        if (cancelCutoffHours > 0 && nowCenter.isAfter(sessionStart.minusHours(cancelCutoffHours))) {
             throw new BusinessException(
                     HttpStatus.CONFLICT,
                     "Booking cancellation window (" + cancelCutoffHours + "h before session) has passed"

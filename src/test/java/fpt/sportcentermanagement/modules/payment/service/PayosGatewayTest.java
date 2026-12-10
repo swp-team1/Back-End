@@ -120,6 +120,9 @@ class PayosGatewayTest {
         server.expect(requestTo("https://api-merchant.payos.vn/v2/payment-requests/44/cancel"))
                 .andExpect(method(HttpMethod.POST))
                 .andRespond(withResourceNotFound());
+        server.expect(requestTo("https://api-merchant.payos.vn/v2/payment-requests/44"))
+                .andExpect(method(HttpMethod.GET))
+                .andRespond(withResourceNotFound());
 
         assertThat(gateway.cancelPayment(42L, "Cancelled")).isEqualTo(PayosGateway.CancelOutcome.CANCELLED);
         assertThat(gateway.cancelPayment(43L, "Payment expired")).isEqualTo(PayosGateway.CancelOutcome.ALREADY_PAID);
@@ -129,6 +132,31 @@ class PayosGatewayTest {
         PayosGateway unconfigured = new PayosGateway(new PayosProperties());
         assertThat(unconfigured.cancelPayment(42L, "Cancelled"))
                 .isEqualTo(PayosGateway.CancelOutcome.SKIPPED_UNCONFIGURED);
+    }
+
+    @Test
+    void doesNotAssumeLinkClosedWhenCancelIsNotFoundButLookupFindsPendingLink() {
+        PayosProperties properties = configuredProperties();
+        RestClient.Builder builder = RestClient.builder().baseUrl(properties.getApiBaseUrl());
+        MockRestServiceServer server = MockRestServiceServer.bindTo(builder).build();
+        PayosGateway gateway = new PayosGateway(properties, builder.build());
+
+        server.expect(requestTo("https://api-merchant.payos.vn/v2/payment-requests/45/cancel"))
+                .andExpect(method(HttpMethod.POST))
+                .andRespond(withResourceNotFound());
+        server.expect(requestTo("https://api-merchant.payos.vn/v2/payment-requests/45"))
+                .andExpect(method(HttpMethod.GET))
+                .andRespond(withSuccess(
+                        """
+                        {"code":"00","data":{"orderCode":45,"amount":120000,"id":"link-45","status":"PENDING","checkoutUrl":"https://pay.payos.vn/web/link-45"}}
+                        """,
+                        MediaType.APPLICATION_JSON
+                ));
+
+        org.assertj.core.api.Assertions.assertThatThrownBy(() -> gateway.cancelPayment(45L, "Payment expired"))
+                .isInstanceOf(fpt.sportcentermanagement.common.exception.BusinessException.class)
+                .hasMessageContaining("cancel request failed");
+        server.verify();
     }
 
     private PayosProperties configuredProperties() {

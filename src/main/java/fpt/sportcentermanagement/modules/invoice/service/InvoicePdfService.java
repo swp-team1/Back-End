@@ -70,6 +70,18 @@ public class InvoicePdfService {
             if (payment.getProvider() != null) {
                 addRow(table, "Payment Provider", payment.getProvider().name(), labelFont, valueFont);
             }
+            Integer includedSessions = subscription.getSessionLimitAtPurchase();
+            addRow(
+                    table,
+                    "Sessions Included",
+                    includedSessions != null ? includedSessions.toString() : "Unlimited",
+                    labelFont,
+                    valueFont
+            );
+            String confirmedBy = payment.getReceivedBy() != null
+                    ? payment.getReceivedBy().getFullName()
+                    : payment.getProvider() != null ? payment.getProvider().name() + " (online gateway)" : "Payment system";
+            addRow(table, "Payment Confirmed By", confirmedBy, labelFont, valueFont);
             addRow(table, "Transaction Ref",
                     payment.getTransactionReference() != null ? payment.getTransactionReference() : "-", labelFont, valueFont);
             addRow(table, "Paid At",

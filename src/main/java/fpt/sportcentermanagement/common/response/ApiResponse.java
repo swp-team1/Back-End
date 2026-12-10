@@ -43,6 +43,10 @@ public class ApiResponse<T> {
         return new ApiResponse<>(201, message, data, null);
     }
 
+    public static <T> ApiResponse<T> accepted(String message, T data) {
+        return new ApiResponse<>(202, message, data, null);
+    }
+
     public static <T> ApiResponse<T> error(int code, String message) {
         return new ApiResponse<>(code, message, null, null);
     }

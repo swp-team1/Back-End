@@ -91,6 +91,15 @@ public class PaymentController {
             @AuthenticationPrincipal UserPrincipal principal,
             @Valid @RequestBody CreateOnlineCheckoutRequest request) {
         PaymentResponse payment = paymentService.createOnlineCheckout(principal.getId(), request);
+        if ((payment.status() == PaymentStatus.PENDING
+                || payment.status() == PaymentStatus.RECONCILIATION_REQUIRED)
+                && payment.checkoutUrl() == null) {
+            return ResponseEntity.accepted()
+                    .body(ApiResponse.accepted(
+                            "Checkout status is unresolved; do not pay again or offline until reconciliation",
+                            payment
+                    ));
+        }
         return ResponseEntity.status(HttpStatus.CREATED)
                 .body(ApiResponse.created("Checkout created successfully", payment));
     }
@@ -149,9 +158,17 @@ public class PaymentController {
             @PathVariable Long paymentId,
             @Valid @RequestBody(required = false) CancelPaymentRequest request) {
         String reason = request != null ? request.reason() : null;
+        PaymentResponse payment = paymentService.cancelPendingPayment(
+                principal.getId(),
+                principal.getRole(),
+                paymentId,
+                reason
+        );
         return ResponseEntity.ok(ApiResponse.success(
-                "Payment cancelled",
-                paymentService.cancelPendingPayment(principal.getId(), principal.getRole(), paymentId, reason)
+                payment.status() == PaymentStatus.RECONCILIATION_REQUIRED
+                        ? "Payment requires reconciliation"
+                        : "Payment cancelled",
+                payment
         ));
     }
 

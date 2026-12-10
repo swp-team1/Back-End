@@ -24,7 +24,9 @@ public record PaymentResponse(
         Instant createdAt,
         Instant expiresAt,
         Instant cancelledAt,
-        String failureReason
+        String failureReason,
+        boolean canRetryOnline,
+        boolean canPayOffline
 ) {
     public static PaymentResponse from(Payment payment) {
         var member = payment.getSubscription() != null ? payment.getSubscription().getMember() : null;
@@ -43,8 +45,21 @@ public record PaymentResponse(
                 payment.getCreatedAt(),
                 payment.getExpiresAt(),
                 payment.getCancelledAt(),
-                payment.getFailureReason()
+                payment.getFailureReason(),
+                payment.getMethod() == PaymentMethod.ONLINE
+                        && (payment.getStatus() == PaymentStatus.PENDING
+                                || payment.getStatus() == PaymentStatus.FAILED)
+                        && !requiresReconciliation(payment),
+                payment.getStatus() == PaymentStatus.FAILED
+                        && payment.getMethod() == PaymentMethod.ONLINE
+                        && !requiresReconciliation(payment)
         );
+    }
+
+    private static boolean requiresReconciliation(Payment payment) {
+        String failureReason = payment.getFailureReason();
+        return payment.getStatus() == PaymentStatus.RECONCILIATION_REQUIRED
+                || (failureReason != null && failureReason.toLowerCase(Locale.ROOT).contains("refund required"));
     }
 
     private static PaymentProvider resolveProvider(Payment payment) {

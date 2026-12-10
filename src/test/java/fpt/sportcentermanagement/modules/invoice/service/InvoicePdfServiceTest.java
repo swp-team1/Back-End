@@ -48,6 +48,7 @@ class InvoicePdfServiceTest {
         sub.setMembershipPackage(pkg);
         sub.setStartDate(LocalDate.of(2026, 12, 1));
         sub.setEndDate(LocalDate.of(2026, 12, 31));
+        sub.setSessionLimitAtPurchase(5);
 
         Payment payment = new Payment();
         payment.setId(99L);
@@ -73,6 +74,8 @@ class InvoicePdfServiceTest {
             assertThat(text).contains("Nguyễn Thị Ánh Tuyết");
             assertThat(text).contains("Gói Tập Thể Hình Đặc Biệt Ưu Đãi");
             assertThat(text).contains("VNPAY");
+            assertThat(text).contains("Sessions Included").contains("5");
+            assertThat(text).contains("Payment Confirmed By").contains("VNPAY (online gateway)");
         }
     }
 }

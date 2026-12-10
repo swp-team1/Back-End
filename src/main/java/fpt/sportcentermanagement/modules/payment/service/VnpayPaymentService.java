@@ -5,6 +5,7 @@ import fpt.sportcentermanagement.common.enums.PaymentMethod;
 import fpt.sportcentermanagement.common.enums.PaymentProvider;
 import fpt.sportcentermanagement.common.enums.PaymentStatus;
 import fpt.sportcentermanagement.common.enums.SubscriptionStatus;
+import fpt.sportcentermanagement.common.enums.UserRole;
 import fpt.sportcentermanagement.common.exception.BusinessException;
 import fpt.sportcentermanagement.common.exception.ResourceNotFoundException;
 import fpt.sportcentermanagement.modules.invoice.service.InvoiceService;
@@ -142,6 +143,12 @@ public class VnpayPaymentService {
         if (paymentRepository.existsBySubscriptionIdAndStatus(subscription.getId(), PaymentStatus.PENDING)) {
             throw new BusinessException(HttpStatus.CONFLICT, "A pending payment already exists for this subscription");
         }
+        if (paymentRepository.existsBySubscriptionIdAndStatus(
+                subscription.getId(),
+                PaymentStatus.RECONCILIATION_REQUIRED
+        )) {
+            throw new BusinessException(HttpStatus.CONFLICT, "A payment requires gateway reconciliation");
+        }
 
         var member = userRepository.findByIdAndDeletedAtIsNull(memberId)
                 .orElseThrow(() -> new ResourceNotFoundException("User", memberId));
@@ -202,11 +209,16 @@ public class VnpayPaymentService {
         if (payment.getStatus() == PaymentStatus.PAID) {
             return new VnpayIpnResponse("02", "Order already confirmed");
         }
+        if (isReconciliationRequired(params)) {
+            markReconciliationRequired(payment, subscription);
+            return new VnpayIpnResponse("00", "Confirm Success");
+        }
 
         boolean paid = "00".equals(params.get("vnp_ResponseCode"))
                 && "00".equals(params.get("vnp_TransactionStatus"));
         if (!paid) {
-            if (payment.getStatus() != PaymentStatus.PENDING) {
+            if (payment.getStatus() != PaymentStatus.PENDING
+                    && payment.getStatus() != PaymentStatus.RECONCILIATION_REQUIRED) {
                 return new VnpayIpnResponse("02", "Order already confirmed");
             }
             markPaymentFailed(payment, subscription, "VNPAY payment failed (code " + params.get("vnp_ResponseCode") + ")");
@@ -249,11 +261,16 @@ public class VnpayPaymentService {
         if (payment.getStatus() == PaymentStatus.PAID) {
             return PaymentResponse.from(payment);
         }
+        if (isReconciliationRequired(params)) {
+            markReconciliationRequired(payment, subscription);
+            return PaymentResponse.from(payment);
+        }
 
         boolean paid = "00".equals(params.get("vnp_ResponseCode"))
                 && "00".equals(params.get("vnp_TransactionStatus"));
         if (!paid) {
-            if (payment.getStatus() == PaymentStatus.PENDING) {
+            if (payment.getStatus() == PaymentStatus.PENDING
+                    || payment.getStatus() == PaymentStatus.RECONCILIATION_REQUIRED) {
                 markPaymentFailed(payment, subscription, "VNPAY payment failed (code " + params.get("vnp_ResponseCode") + ")");
             }
             return PaymentResponse.from(payment);
@@ -269,9 +286,31 @@ public class VnpayPaymentService {
     }
 
     private boolean isLateOrDuplicateConfirmation(Payment payment, MemberSubscription subscription) {
-        return payment.getStatus() != PaymentStatus.PENDING
+        return (payment.getStatus() != PaymentStatus.PENDING
+                    && payment.getStatus() != PaymentStatus.RECONCILIATION_REQUIRED)
                 || subscription.getStatus() != SubscriptionStatus.PENDING_PAYMENT
                 || paymentRepository.existsBySubscriptionIdAndStatus(subscription.getId(), PaymentStatus.PAID);
+    }
+
+    private boolean isReconciliationRequired(Map<String, String> params) {
+        return "07".equals(params.get("vnp_ResponseCode"))
+                || "07".equals(params.get("vnp_TransactionStatus"));
+    }
+
+    private void markReconciliationRequired(Payment payment, MemberSubscription subscription) {
+        if (payment.getStatus() == PaymentStatus.RECONCILIATION_REQUIRED) {
+            return;
+        }
+        payment.setStatus(PaymentStatus.RECONCILIATION_REQUIRED);
+        payment.setFailureReason("VNPAY response code 07 requires transaction reconciliation");
+        paymentRepository.save(payment);
+        notificationService.createForRole(
+                UserRole.MANAGER,
+                NotificationType.PAYMENT_RECONCILIATION_REQUIRED,
+                "VNPAY transaction requires reconciliation",
+                "Payment " + payment.getId() + " for subscription " + subscription.getId()
+                        + " returned code 07. Verify the transaction with VNPAY before refunding or accepting another payment."
+        );
     }
 
     private void recordLateConfirmation(Payment payment, MemberSubscription subscription, String txnRef) {
@@ -283,22 +322,33 @@ public class VnpayPaymentService {
                 payment.getStatus(),
                 subscription.getStatus()
         );
-        if (payment.getStatus() == PaymentStatus.PENDING) {
-            payment.setStatus(PaymentStatus.FAILED);
-        }
+        payment.setStatus(PaymentStatus.RECONCILIATION_REQUIRED);
+        String lateNote = "Late VNPAY confirmation received; refund required";
+        boolean alreadyNotified = payment.getFailureReason() != null
+                && payment.getFailureReason().contains(lateNote);
         payment.setFailureReason(appendFailureNote(
                 payment.getFailureReason(),
-                "Late VNPAY confirmation received; refund required"
+                lateNote
         ));
         paymentRepository.save(payment);
-        notificationService.create(
-                subscription.getMember().getId(),
-                NotificationType.PAYMENT_FAILED,
-                "Late online payment received",
-                "A late VNPAY payment for subscription " + subscription.getId()
-                        + " was received after the payment closed or subscription was already settled. "
-                        + "Please contact support/reception for reconciliation or refund."
-        );
+        if (!alreadyNotified) {
+            String message = "A late VNPAY payment for subscription " + subscription.getId()
+                    + " was received after the payment closed or subscription was already settled. "
+                    + "Reconcile the account and refund if needed.";
+            notificationService.create(
+                    subscription.getMember().getId(),
+                    NotificationType.PAYMENT_FAILED,
+                    "Late online payment received",
+                    message
+            );
+            notificationService.createForRole(
+                    UserRole.MANAGER,
+                    NotificationType.PAYMENT_RECONCILIATION_REQUIRED,
+                    "Late VNPAY payment requires reconciliation",
+                    "Payment " + payment.getId() + " for subscription " + subscription.getId()
+                            + " arrived after closure/settlement. Reconcile and refund if needed."
+            );
+        }
     }
 
     private void completePaidPayment(Payment payment, MemberSubscription subscription) {

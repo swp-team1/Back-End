@@ -4,6 +4,8 @@ import fpt.sportcentermanagement.common.exception.BusinessException;
 import fpt.sportcentermanagement.modules.membership.dto.MembershipPackageRequest;
 import fpt.sportcentermanagement.modules.membership.entity.MembershipPackage;
 import fpt.sportcentermanagement.modules.membership.repository.MembershipPackageRepository;
+import jakarta.validation.Validation;
+import jakarta.validation.Validator;
 import org.junit.jupiter.api.Test;
 
 import java.math.BigDecimal;
@@ -18,6 +20,7 @@ import static org.mockito.Mockito.when;
 
 class MembershipPackageServiceTest {
 
+    private final Validator validator = Validation.buildDefaultValidatorFactory().getValidator();
     private final MembershipPackageRepository repository = mock(MembershipPackageRepository.class);
     private final MembershipPackageService service = new MembershipPackageService(repository);
 
@@ -46,6 +49,31 @@ class MembershipPackageServiceTest {
         assertThatThrownBy(() -> service.create(request("Gold")))
                 .isInstanceOf(BusinessException.class)
                 .hasMessageContaining("already exists");
+    }
+
+    @Test
+    void priceValidationRejectsFractionalVndButAllowsWholeAmountWithDecimalScale() {
+        MembershipPackageRequest fractional = new MembershipPackageRequest(
+                "Gold",
+                "Membership package",
+                new BigDecimal("250000.50"),
+                30,
+                8,
+                true
+        );
+        MembershipPackageRequest wholeAmount = new MembershipPackageRequest(
+                "Gold",
+                "Membership package",
+                new BigDecimal("250000.00"),
+                30,
+                8,
+                true
+        );
+
+        assertThat(validator.validate(fractional))
+                .anySatisfy(violation -> assertThat(violation.getMessage())
+                        .contains("whole-number VND"));
+        assertThat(validator.validate(wholeAmount)).isEmpty();
     }
 
     @Test

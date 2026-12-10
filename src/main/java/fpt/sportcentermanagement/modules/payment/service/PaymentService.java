@@ -24,6 +24,7 @@ import org.springframework.beans.factory.annotation.Value;
 import org.springframework.dao.DataIntegrityViolationException;
 import org.springframework.data.domain.Page;
 import org.springframework.data.domain.Pageable;
+import org.springframework.data.domain.PageRequest;
 import org.springframework.data.domain.Sort;
 import org.springframework.data.jpa.domain.Specification;
 import org.springframework.http.HttpStatus;
@@ -39,6 +40,8 @@ import java.util.Locale;
 
 @Service
 public class PaymentService {
+
+    private static final int MAX_EXCEL_EXPORT_ROWS = 10_000;
 
     private static final Logger log = LoggerFactory.getLogger(PaymentService.class);
 
@@ -92,12 +95,6 @@ public class PaymentService {
         } catch (DataIntegrityViolationException ex) {
             result = transactionService.createOnlineCheckout(memberId, request);
         }
-        if (!result.checkoutReady()) {
-            throw new BusinessException(
-                    HttpStatus.BAD_GATEWAY,
-                    "PayOS checkout could not be confirmed; retry with the same idempotencyKey"
-            );
-        }
         return result.payment();
     }
 
@@ -148,7 +145,17 @@ public class PaymentService {
             Instant from,
             Instant through) {
         Specification<Payment> spec = buildSpec(status, method, memberId, from, through);
-        List<PaymentResponse> items = paymentRepository.findAll(spec, Sort.by(Sort.Order.desc("createdAt")))
+        Page<Payment> page = paymentRepository.findAll(
+                spec,
+                PageRequest.of(0, MAX_EXCEL_EXPORT_ROWS + 1, Sort.by(Sort.Order.desc("createdAt")))
+        );
+        if (page.getTotalElements() > MAX_EXCEL_EXPORT_ROWS) {
+            throw new BusinessException(
+                    HttpStatus.PAYLOAD_TOO_LARGE,
+                    "Excel export is limited to " + MAX_EXCEL_EXPORT_ROWS + " payments; narrow the filters"
+            );
+        }
+        List<PaymentResponse> items = page.getContent()
                 .stream()
                 .map(PaymentResponse::from)
                 .toList();
@@ -177,12 +184,29 @@ public class PaymentService {
             throw new BusinessException(HttpStatus.CONFLICT, "Only pending payments can be cancelled");
         }
         String effectiveReason = reason != null && !reason.isBlank() ? reason.trim() : "Cancelled";
-        if (isPayosPayment(payment) && payment.getTransactionReference() != null && payosGateway != null) {
+        if (isVnpayPayment(payment)) {
+            throw new BusinessException(
+                    HttpStatus.CONFLICT,
+                    "VNPAY cannot be cancelled locally; wait for its callback or reconcile with the gateway"
+            );
+        }
+        if (isPayosPayment(payment)) {
+            if (payosGateway == null) {
+                throw new BusinessException(HttpStatus.SERVICE_UNAVAILABLE, "PayOS cancellation is unavailable");
+            }
             PayosGateway.CancelOutcome outcome = payosGateway.cancelPayment(payment.getId(), effectiveReason);
             if (outcome == PayosGateway.CancelOutcome.ALREADY_PAID) {
+                markPayosReconciliation(payment, "PayOS reports that the payment was already completed");
+                return PaymentResponse.from(payment);
+            }
+            if (outcome == PayosGateway.CancelOutcome.SKIPPED_UNCONFIGURED) {
+                throw new BusinessException(HttpStatus.SERVICE_UNAVAILABLE, "PayOS is not fully configured");
+            }
+            if (outcome != PayosGateway.CancelOutcome.CANCELLED
+                    && outcome != PayosGateway.CancelOutcome.ALREADY_CLOSED) {
                 throw new BusinessException(
-                        HttpStatus.CONFLICT,
-                        "PayOS payment has already been completed at the gateway and cannot be cancelled"
+                        HttpStatus.BAD_GATEWAY,
+                        "PayOS did not confirm that the payment link is closed"
                 );
             }
         }
@@ -206,15 +230,41 @@ public class PaymentService {
             if (payment == null || payment.getStatus() != PaymentStatus.PENDING) {
                 continue;
             }
-            if (isPayosPayment(payment) && payment.getTransactionReference() != null && payosGateway != null) {
+            if (isVnpayPayment(payment)) {
+                payment.setStatus(PaymentStatus.RECONCILIATION_REQUIRED);
+                payment.setFailureReason("VNPAY payment expired without a confirmed terminal callback");
+                paymentRepository.save(payment);
+                notificationService.createForRole(
+                        UserRole.MANAGER,
+                        NotificationType.PAYMENT_RECONCILIATION_REQUIRED,
+                        "VNPAY payment requires reconciliation",
+                        "VNPAY payment " + payment.getId() + " expired without a confirmed terminal callback. "
+                                + "Verify its status with VNPAY before allowing another payment."
+                );
+                expiredCount++;
+                continue;
+            }
+            if (isPayosPayment(payment)) {
+                if (payosGateway == null) {
+                    log.warn("Skipped expiring PayOS paymentId={} because gateway is unavailable", payment.getId());
+                    continue;
+                }
                 try {
                     PayosGateway.CancelOutcome outcome = payosGateway.cancelPayment(payment.getId(), "Payment expired");
                     if (outcome == PayosGateway.CancelOutcome.ALREADY_PAID) {
                         log.warn("Skipped expiring PayOS paymentId={} because gateway reports PAID", payment.getId());
+                        markPayosReconciliation(payment, "PayOS reports that the payment was already completed");
+                        expiredCount++;
+                        continue;
+                    }
+                    if (outcome != PayosGateway.CancelOutcome.CANCELLED
+                            && outcome != PayosGateway.CancelOutcome.ALREADY_CLOSED) {
+                        log.warn("Skipped expiring PayOS paymentId={} because gateway did not confirm closure", payment.getId());
                         continue;
                     }
                 } catch (RuntimeException ex) {
                     log.warn("Failed to sync PayOS cancellation on expiry for paymentId={}: {}", payment.getId(), ex.getMessage());
+                    continue;
                 }
             }
             payment.setStatus(PaymentStatus.FAILED);
@@ -252,6 +302,34 @@ public class PaymentService {
         }
         String url = payment.getCheckoutUrl();
         return url == null || !url.toLowerCase(Locale.ROOT).contains("vnp");
+    }
+
+    private boolean isVnpayPayment(Payment payment) {
+        if (payment.getMethod() != PaymentMethod.ONLINE) {
+            return false;
+        }
+        if (payment.getProvider() != null) {
+            return payment.getProvider() == PaymentProvider.VNPAY;
+        }
+        String txRef = payment.getTransactionReference();
+        if (txRef != null && txRef.toUpperCase(Locale.ROOT).startsWith("VNP")) {
+            return true;
+        }
+        String url = payment.getCheckoutUrl();
+        return url != null && url.toLowerCase(Locale.ROOT).contains("vnp");
+    }
+
+    private void markPayosReconciliation(Payment payment, String reason) {
+        payment.setStatus(PaymentStatus.RECONCILIATION_REQUIRED);
+        payment.setFailureReason(reason);
+        paymentRepository.save(payment);
+        notificationService.createForRole(
+                UserRole.MANAGER,
+                NotificationType.PAYMENT_RECONCILIATION_REQUIRED,
+                "PayOS payment requires reconciliation",
+                "PayOS reports payment " + payment.getId() + " as paid while the local record is not settled. "
+                        + "Verify the transaction before allowing another payment."
+        );
     }
 
     private Specification<Payment> buildSpec(

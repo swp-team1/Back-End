@@ -13,6 +13,10 @@ import fpt.sportcentermanagement.modules.subscription.entity.MemberSubscription;
 import fpt.sportcentermanagement.modules.subscription.repository.MemberSubscriptionRepository;
 import fpt.sportcentermanagement.modules.user.entity.User;
 import org.junit.jupiter.api.Test;
+import org.springframework.dao.DataIntegrityViolationException;
+import org.springframework.data.domain.PageImpl;
+import org.springframework.data.domain.PageRequest;
+import org.springframework.data.domain.Pageable;
 
 import java.math.BigDecimal;
 import java.time.Instant;
@@ -20,7 +24,6 @@ import java.util.List;
 import java.util.Optional;
 
 import static org.assertj.core.api.Assertions.assertThat;
-import static org.assertj.core.api.Assertions.assertThatThrownBy;
 import static org.mockito.ArgumentMatchers.any;
 import static org.mockito.ArgumentMatchers.eq;
 import static org.mockito.Mockito.mock;
@@ -49,7 +52,7 @@ class PaymentServiceTest {
     );
 
     @Test
-    void cancelPendingPayosPaymentSyncsWithGatewayAndRejectsIfAlreadyPaid() {
+    void cancelPendingPayosPaymentSyncsWithGatewayAndMarksPaidGatewayForReconciliation() {
         User member = user(10L);
         MemberSubscription subscription = subscription(20L, member);
 
@@ -70,10 +73,15 @@ class PaymentServiceTest {
         when(paymentRepository.findByIdForUpdate(102L)).thenReturn(Optional.of(alreadyPaidAtGateway));
         when(payosGateway.cancelPayment(102L, "Cancelled")).thenReturn(PayosGateway.CancelOutcome.ALREADY_PAID);
 
-        assertThatThrownBy(() -> paymentService.cancelPendingPayment(10L, UserRole.MEMBER, 102L, null))
-                .isInstanceOf(BusinessException.class)
-                .hasMessageContaining("already been completed");
-        assertThat(alreadyPaidAtGateway.getStatus()).isEqualTo(PaymentStatus.PENDING);
+        var unresolved = paymentService.cancelPendingPayment(10L, UserRole.MEMBER, 102L, null);
+        assertThat(unresolved.status()).isEqualTo(PaymentStatus.RECONCILIATION_REQUIRED);
+        assertThat(unresolved.canPayOffline()).isFalse();
+        verify(notificationService).createForRole(
+                eq(UserRole.MANAGER),
+                eq(NotificationType.PAYMENT_RECONCILIATION_REQUIRED),
+                any(),
+                any()
+        );
     }
 
     @Test
@@ -98,7 +106,90 @@ class PaymentServiceTest {
         assertThat(expired).isEqualTo(2);
         verify(payosGateway).cancelPayment(201L, "Payment expired");
         verify(payosGateway, never()).cancelPayment(eq(202L), any());
-        verify(notificationService, times(2)).create(eq(10L), eq(NotificationType.PAYMENT_FAILED), eq("Payment expired"), any());
+        assertThat(expiredVnpay.getStatus()).isEqualTo(PaymentStatus.RECONCILIATION_REQUIRED);
+        verify(notificationService).create(
+                eq(10L),
+                eq(NotificationType.PAYMENT_FAILED),
+                eq("Payment expired"),
+                any()
+        );
+        verify(notificationService).createForRole(
+                eq(UserRole.MANAGER),
+                eq(NotificationType.PAYMENT_RECONCILIATION_REQUIRED),
+                any(),
+                any()
+        );
+    }
+
+    @Test
+    void expiryLeavesPayosPaymentPendingWhenGatewayClosureCannotBeConfirmed() {
+        MemberSubscription subscription = subscription(20L, user(10L));
+        Payment payment = payment(203L, subscription, PaymentMethod.ONLINE, PaymentProvider.PAYOS, null);
+        when(paymentRepository.findExpiredPendingIds(eq(PaymentStatus.PENDING), any(), any()))
+                .thenReturn(List.of(203L));
+        when(paymentRepository.findSubscriptionIdById(203L)).thenReturn(Optional.of(20L));
+        when(subscriptionRepository.findByIdForUpdate(20L)).thenReturn(Optional.of(subscription));
+        when(paymentRepository.findByIdForUpdate(203L)).thenReturn(Optional.of(payment));
+        when(payosGateway.cancelPayment(203L, "Payment expired"))
+                .thenThrow(new BusinessException(org.springframework.http.HttpStatus.BAD_GATEWAY, "PayOS unavailable"));
+
+        assertThat(paymentService.expirePendingPayments()).isZero();
+        assertThat(payment.getStatus()).isEqualTo(PaymentStatus.PENDING);
+        verify(notificationService, never()).create(any(), any(), any(), any());
+    }
+
+    @Test
+    void vnpayPaymentCannotBeCancelledLocally() {
+        MemberSubscription subscription = subscription(20L, user(10L));
+        Payment payment = payment(204L, subscription, PaymentMethod.ONLINE, PaymentProvider.VNPAY, "VNP204");
+        when(paymentRepository.findSubscriptionIdById(204L)).thenReturn(Optional.of(20L));
+        when(subscriptionRepository.findByIdForUpdate(20L)).thenReturn(Optional.of(subscription));
+        when(paymentRepository.findByIdForUpdate(204L)).thenReturn(Optional.of(payment));
+
+        org.assertj.core.api.Assertions.assertThatThrownBy(
+                () -> paymentService.cancelPendingPayment(10L, UserRole.MEMBER, 204L, null)
+        ).isInstanceOf(BusinessException.class)
+                .hasMessageContaining("cannot be cancelled locally");
+        assertThat(payment.getStatus()).isEqualTo(PaymentStatus.PENDING);
+        verify(payosGateway, never()).cancelPayment(eq(204L), any());
+    }
+
+    @Test
+    void concurrentOfflineRequestReplaysThePaymentCreatedByTheFirstRequest() {
+        MemberSubscription subscription = subscription(20L, user(10L));
+        Payment existing = payment(205L, subscription, PaymentMethod.CASH, null, null);
+        existing.setStatus(PaymentStatus.PAID);
+        when(paymentRepository.findByIdempotencyKey("offline-key"))
+                .thenReturn(Optional.empty(), Optional.of(existing));
+        when(transactionService.recordOfflinePayment(eq(99L), any()))
+                .thenThrow(new DataIntegrityViolationException("duplicate idempotency key"));
+
+        var response = paymentService.recordOfflinePayment(
+                99L,
+                new fpt.sportcentermanagement.modules.payment.dto.RecordOfflinePaymentRequest(
+                        20L,
+                        PaymentMethod.CASH,
+                        "offline-key"
+                )
+        );
+
+        assertThat(response.id()).isEqualTo(205L);
+        assertThat(response.status()).isEqualTo(PaymentStatus.PAID);
+    }
+
+    @Test
+    void excelExportRejectsMoreThanConfiguredMaximumRows() {
+        when(paymentRepository.findAll(
+                org.mockito.ArgumentMatchers.<org.springframework.data.jpa.domain.Specification<Payment>>any(),
+                any(Pageable.class)
+        ))
+                .thenReturn(new PageImpl<>(List.of(), PageRequest.of(0, 10_001), 10_001));
+
+        org.assertj.core.api.Assertions.assertThatThrownBy(
+                () -> paymentService.exportPaymentsExcel(null, null, null, null, null)
+        ).isInstanceOf(BusinessException.class)
+                .hasMessageContaining("limited to 10000");
+        verify(paymentExportService, never()).exportPaymentsExcel(any());
     }
 
     private User user(Long id) {

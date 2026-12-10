@@ -8,8 +8,10 @@ import fpt.sportcentermanagement.common.enums.SubscriptionStatus;
 import fpt.sportcentermanagement.common.exception.BusinessException;
 import fpt.sportcentermanagement.modules.invoice.dto.InvoiceResponse;
 import fpt.sportcentermanagement.modules.invoice.service.InvoiceService;
+import fpt.sportcentermanagement.modules.audit.repository.AuditLogRepository;
 import fpt.sportcentermanagement.modules.notification.service.NotificationService;
 import fpt.sportcentermanagement.modules.payment.dto.CreateOnlineCheckoutRequest;
+import fpt.sportcentermanagement.modules.payment.dto.PaymentResponse;
 import fpt.sportcentermanagement.modules.payment.dto.PayosWebhookRequest;
 import fpt.sportcentermanagement.modules.payment.dto.RecordOfflinePaymentRequest;
 import fpt.sportcentermanagement.modules.payment.entity.Payment;
@@ -41,6 +43,7 @@ import static org.mockito.Mockito.when;
 class PaymentTransactionServiceTest {
 
     private final PaymentRepository paymentRepository = mock(PaymentRepository.class);
+    private final AuditLogRepository auditLogRepository = mock(AuditLogRepository.class);
     private final MemberSubscriptionRepository subscriptionRepository = mock(MemberSubscriptionRepository.class);
     private final UserRepository userRepository = mock(UserRepository.class);
     private final PayosGateway payosGateway = mock(PayosGateway.class);
@@ -49,6 +52,7 @@ class PaymentTransactionServiceTest {
     private final MemberSubscriptionService memberSubscriptionService = mock(MemberSubscriptionService.class);
     private final PaymentTransactionService transactionService = new PaymentTransactionService(
             paymentRepository,
+            auditLogRepository,
             subscriptionRepository,
             userRepository,
             payosGateway,
@@ -97,6 +101,7 @@ class PaymentTransactionServiceTest {
         assertThat(subscription.getRemainingSessions()).isEqualTo(5);
         assertThat(subscription.getActivatedAt()).isNotNull();
         verify(invoiceService).issueForPaidPayment(any());
+        verify(auditLogRepository).save(any());
         verify(notificationService).create(
                 eq(8L),
                 eq(NotificationType.PAYMENT_CONFIRMED),
@@ -118,6 +123,27 @@ class PaymentTransactionServiceTest {
                 new RecordOfflinePaymentRequest(21L, PaymentMethod.BANK_TRANSFER, "cash-second")
         )).isInstanceOf(BusinessException.class)
                 .hasMessageContaining("pending payment");
+
+        verify(paymentRepository, never()).saveAndFlush(any());
+    }
+
+    @Test
+    void rejectsOfflinePaymentWhileAnotherOnlinePaymentRequiresReconciliation() {
+        MemberSubscription subscription = subscription(21L, user(8L));
+        when(paymentRepository.findByIdempotencyKey("cash-reconciliation")).thenReturn(Optional.empty());
+        when(paymentRepository.existsBySubscriptionIdAndStatus(21L, PaymentStatus.PAID)).thenReturn(false);
+        when(paymentRepository.existsBySubscriptionIdAndStatus(21L, PaymentStatus.PENDING)).thenReturn(false);
+        when(paymentRepository.existsBySubscriptionIdAndStatus(
+                21L,
+                PaymentStatus.RECONCILIATION_REQUIRED
+        )).thenReturn(true);
+        when(subscriptionRepository.findByIdForUpdate(21L)).thenReturn(Optional.of(subscription));
+
+        assertThatThrownBy(() -> transactionService.recordOfflinePayment(
+                4L,
+                new RecordOfflinePaymentRequest(21L, PaymentMethod.CASH, "cash-reconciliation")
+        )).isInstanceOf(BusinessException.class)
+                .hasMessageContaining("requires gateway reconciliation");
 
         verify(paymentRepository, never()).saveAndFlush(any());
     }
@@ -214,6 +240,7 @@ class PaymentTransactionServiceTest {
 
         transactionService.processPayosWebhook(webhook);
         transactionService.processPayosWebhook(webhook);
+        transactionService.processPayosWebhook(webhook);
 
         assertThat(payment.getStatus()).isEqualTo(PaymentStatus.PAID);
         assertThat(payment.getTransactionReference()).isEqualTo("bank-42");
@@ -261,10 +288,13 @@ class PaymentTransactionServiceTest {
         when(paymentRepository.save(any(Payment.class))).thenAnswer(invocation -> invocation.getArgument(0));
 
         transactionService.processPayosWebhook(webhook);
+        transactionService.processPayosWebhook(webhook);
 
-        assertThat(cancelledPayment.getStatus()).isEqualTo(PaymentStatus.FAILED);
+        assertThat(cancelledPayment.getStatus()).isEqualTo(PaymentStatus.RECONCILIATION_REQUIRED);
         assertThat(cancelledPayment.getPaidAt()).isNull();
         assertThat(cancelledPayment.getFailureReason()).contains("Cancelled").contains("Late PayOS confirmation");
+        assertThat(PaymentResponse.from(cancelledPayment).canPayOffline()).isFalse();
+        assertThat(PaymentResponse.from(cancelledPayment).canRetryOnline()).isFalse();
         verify(memberSubscriptionService, never()).activateAfterSuccessfulPayment(anyLong(), any());
         verify(invoiceService, never()).issueForPaidPayment(any());
         verify(notificationService).create(
@@ -272,6 +302,12 @@ class PaymentTransactionServiceTest {
                 eq(NotificationType.PAYMENT_FAILED),
                 contains("Late"),
                 contains("refund")
+        );
+        verify(notificationService).createForRole(
+                eq(fpt.sportcentermanagement.common.enums.UserRole.MANAGER),
+                eq(NotificationType.PAYMENT_RECONCILIATION_REQUIRED),
+                any(),
+                any()
         );
     }
 
@@ -291,6 +327,35 @@ class PaymentTransactionServiceTest {
                 .hasMessageContaining("signature");
 
         verify(paymentRepository, never()).findByIdForUpdate(anyLong());
+    }
+
+    @Test
+    void unsuccessfulPayosWebhookDoesNotFailPaymentUntilGatewayConfirmsClosedLink() {
+        MemberSubscription subscription = subscription(21L, user(8L));
+        Payment payment = new Payment();
+        payment.setId(42L);
+        payment.setSubscription(subscription);
+        payment.setMethod(PaymentMethod.ONLINE);
+        payment.setProvider(PaymentProvider.PAYOS);
+        payment.setStatus(PaymentStatus.PENDING);
+        payment.setAmount(new BigDecimal("120000.00"));
+        PayosWebhookRequest webhook = new PayosWebhookRequest(
+                "01",
+                "failed",
+                false,
+                Map.of("orderCode", 42, "amount", 120000, "code", "01"),
+                "signed"
+        );
+        when(payosGateway.verifyWebhook(webhook.data(), webhook.signature())).thenReturn(true);
+        when(paymentRepository.findSubscriptionIdById(42L)).thenReturn(Optional.of(21L));
+        when(subscriptionRepository.findByIdForUpdate(21L)).thenReturn(Optional.of(subscription));
+        when(paymentRepository.findByIdForUpdate(42L)).thenReturn(Optional.of(payment));
+        when(payosGateway.isCheckoutClosed(42L, new BigDecimal("120000.00"), null)).thenReturn(false);
+
+        transactionService.processPayosWebhook(webhook);
+
+        assertThat(payment.getStatus()).isEqualTo(PaymentStatus.PENDING);
+        verify(notificationService, never()).create(anyLong(), any(), any(), any());
     }
 
     @Test

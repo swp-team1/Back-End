@@ -4,10 +4,12 @@ import fpt.sportcentermanagement.common.enums.BookingCreditStatus;
 import fpt.sportcentermanagement.common.enums.BookingStatus;
 import fpt.sportcentermanagement.common.enums.ClassSessionStatus;
 import fpt.sportcentermanagement.common.enums.SubscriptionStatus;
+import fpt.sportcentermanagement.common.enums.UserRole;
 import fpt.sportcentermanagement.common.exception.BusinessException;
 import fpt.sportcentermanagement.common.exception.ResourceNotFoundException;
 import fpt.sportcentermanagement.modules.booking.dto.BookingResponse;
 import fpt.sportcentermanagement.modules.booking.dto.CreateBookingRequest;
+import fpt.sportcentermanagement.modules.booking.dto.StaffCreateBookingRequest;
 import fpt.sportcentermanagement.modules.booking.entity.ClassBooking;
 import fpt.sportcentermanagement.modules.booking.repository.ClassBookingRepository;
 import fpt.sportcentermanagement.modules.classmanagement.entity.ClassSession;
@@ -17,10 +19,12 @@ import fpt.sportcentermanagement.modules.facility.entity.Room;
 import fpt.sportcentermanagement.modules.subscription.entity.MemberSubscription;
 import fpt.sportcentermanagement.modules.subscription.repository.MemberSubscriptionRepository;
 import fpt.sportcentermanagement.modules.user.entity.User;
+import fpt.sportcentermanagement.modules.user.repository.UserRepository;
 import org.junit.jupiter.api.BeforeEach;
 import org.junit.jupiter.api.Test;
 import org.junit.jupiter.api.extension.ExtendWith;
 import org.mockito.ArgumentCaptor;
+import org.mockito.InOrder;
 import org.mockito.Mock;
 import org.mockito.junit.jupiter.MockitoExtension;
 import org.springframework.http.HttpStatus;
@@ -35,6 +39,8 @@ import static org.assertj.core.api.Assertions.assertThat;
 import static org.assertj.core.api.Assertions.assertThatThrownBy;
 import static org.mockito.ArgumentMatchers.any;
 import static org.mockito.Mockito.never;
+import static org.mockito.Mockito.inOrder;
+import static org.mockito.Mockito.lenient;
 import static org.mockito.Mockito.verify;
 import static org.mockito.Mockito.when;
 
@@ -54,6 +60,9 @@ class BookingServiceTest {
     @Mock
     private MemberSubscriptionRepository subscriptionRepository;
 
+    @Mock
+    private UserRepository userRepository;
+
     private BookingService bookingService;
     private ClassSession session;
     private MemberSubscription subscription;
@@ -64,11 +73,15 @@ class BookingServiceTest {
                 bookingRepository,
                 classSessionRepository,
                 subscriptionRepository,
-                "Asia/Ho_Chi_Minh"
+                userRepository,
+                "Asia/Ho_Chi_Minh",
+                12
         );
 
         User member = new User();
         member.setId(MEMBER_ID);
+        member.setRole(UserRole.MEMBER);
+        lenient().when(userRepository.findByIdForUpdateAndDeletedAtIsNull(MEMBER_ID)).thenReturn(Optional.of(member));
 
         SportClass sportClass = new SportClass();
         sportClass.setName("Harness class");
@@ -126,6 +139,58 @@ class BookingServiceTest {
         assertThat(session.getCurrentBookings()).isEqualTo(1);
         verify(subscriptionRepository).save(subscription);
         verify(classSessionRepository).save(session);
+    }
+
+    @Test
+    void rejectsOverlappingBookingForMemberBeforeConsumingCredit() {
+        when(bookingRepository.existsOverlappingBooking(
+                MEMBER_ID,
+                BookingStatus.CONFIRMED,
+                session.getSessionDate(),
+                session.getStartTime(),
+                session.getEndTime()
+        )).thenReturn(true);
+
+        assertThatThrownBy(() -> bookingService.createBooking(
+                MEMBER_ID,
+                new CreateBookingRequest(SESSION_ID, SUBSCRIPTION_ID)
+        )).isInstanceOfSatisfying(BusinessException.class, ex -> {
+            assertThat(ex.getStatus()).isEqualTo(HttpStatus.CONFLICT);
+            assertThat(ex.getMessage()).contains("overlaps");
+        });
+
+        assertThat(subscription.getRemainingSessions()).isEqualTo(2);
+        assertThat(session.getCurrentBookings()).isZero();
+        verify(bookingRepository, never()).save(any(ClassBooking.class));
+    }
+
+    @Test
+    void rejectsOverlappingBookingForStaffAndLocksMemberBeforeSession() {
+        User member = subscription.getMember();
+        User staff = new User();
+        staff.setId(99L);
+        staff.setRole(UserRole.RECEPTIONIST);
+        when(userRepository.findByIdAndDeletedAtIsNull(MEMBER_ID)).thenReturn(Optional.of(member));
+        when(userRepository.findByIdAndDeletedAtIsNull(99L)).thenReturn(Optional.of(staff));
+        when(bookingRepository.existsOverlappingBooking(
+                MEMBER_ID,
+                BookingStatus.CONFIRMED,
+                session.getSessionDate(),
+                session.getStartTime(),
+                session.getEndTime()
+        )).thenReturn(true);
+
+        assertThatThrownBy(() -> bookingService.createBookingForMemberByStaff(
+                99L,
+                new StaffCreateBookingRequest(MEMBER_ID, SESSION_ID, SUBSCRIPTION_ID)
+        )).isInstanceOf(BusinessException.class);
+
+        InOrder locks = inOrder(userRepository, classSessionRepository, subscriptionRepository);
+        locks.verify(userRepository).findByIdForUpdateAndDeletedAtIsNull(MEMBER_ID);
+        locks.verify(classSessionRepository).findByIdForUpdate(SESSION_ID);
+        locks.verify(subscriptionRepository).findByIdForUpdate(SUBSCRIPTION_ID);
+        assertThat(subscription.getRemainingSessions()).isEqualTo(2);
+        verify(bookingRepository, never()).save(any(ClassBooking.class));
     }
 
     @Test
@@ -240,8 +305,12 @@ class BookingServiceTest {
     }
 
     @Test
-    void enforcesBr07TwelveHourCancelCutoffForMembersAndAllowsStaffOverride() {
+    void enforcesBr07TwelveHourCancelCutoffForMembersAndStaffAndRefundsOnlyOnce() {
         ZoneId zone = ZoneId.of("Asia/Ho_Chi_Minh");
+        User staff = new User();
+        staff.setId(99L);
+        staff.setRole(UserRole.RECEPTIONIST);
+        when(userRepository.findByIdAndDeletedAtIsNull(99L)).thenReturn(Optional.of(staff));
         LocalDateTime soonStart = LocalDateTime.now(zone).plusHours(6);
         session.setSessionDate(soonStart.toLocalDate());
         session.setStartTime(soonStart.toLocalTime().withSecond(0).withNano(0));
@@ -266,9 +335,24 @@ class BookingServiceTest {
                 });
         assertThat(subscription.getRemainingSessions()).isEqualTo(2);
 
-        BookingResponse staffCancelled = bookingService.cancelBookingByStaff(99L, 77L, "Counter override");
+        assertThatThrownBy(() -> bookingService.cancelBookingByStaff(99L, 77L, "Too late"))
+                .isInstanceOfSatisfying(BusinessException.class, ex -> {
+                    assertThat(ex.getStatus()).isEqualTo(HttpStatus.CONFLICT);
+                    assertThat(ex.getMessage()).contains("12h");
+                });
+        assertThat(subscription.getRemainingSessions()).isEqualTo(2);
+
+        LocalDateTime safeStart = LocalDateTime.now(zone).plusHours(13);
+        session.setSessionDate(safeStart.toLocalDate());
+        session.setStartTime(safeStart.toLocalTime().withSecond(0).withNano(0));
+        session.setEndTime(session.getStartTime().plusHours(1));
+        BookingResponse staffCancelled = bookingService.cancelBookingByStaff(99L, 77L, "Within cutoff");
         assertThat(staffCancelled.status()).isEqualTo(BookingStatus.CANCELLED);
         assertThat(staffCancelled.creditStatus()).isEqualTo(BookingCreditStatus.REFUNDED);
+        assertThat(subscription.getRemainingSessions()).isEqualTo(3);
+
+        assertThatThrownBy(() -> bookingService.cancelBookingByStaff(99L, 77L, "Repeat"))
+                .isInstanceOf(BusinessException.class);
         assertThat(subscription.getRemainingSessions()).isEqualTo(3);
     }
 }
