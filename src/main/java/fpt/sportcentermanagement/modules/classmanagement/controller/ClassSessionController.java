@@ -4,7 +4,9 @@ import fpt.sportcentermanagement.common.enums.ClassSessionStatus;
 import fpt.sportcentermanagement.common.response.ApiResponse;
 import fpt.sportcentermanagement.modules.classmanagement.dto.ClassSessionRequest;
 import fpt.sportcentermanagement.modules.classmanagement.dto.ClassSessionResponse;
+import fpt.sportcentermanagement.modules.classmanagement.dto.SessionStudentResponse;
 import fpt.sportcentermanagement.modules.classmanagement.service.ClassSessionService;
+import fpt.sportcentermanagement.modules.classmanagement.service.SessionRosterService;
 import fpt.sportcentermanagement.security.UserPrincipal;
 import io.swagger.v3.oas.annotations.Operation;
 import io.swagger.v3.oas.annotations.tags.Tag;
@@ -33,9 +35,22 @@ import java.util.List;
 public class ClassSessionController {
 
     private final ClassSessionService sessionService;
+    private final SessionRosterService rosterService;
 
-    public ClassSessionController(ClassSessionService sessionService) {
+    public ClassSessionController(ClassSessionService sessionService, SessionRosterService rosterService) {
         this.sessionService = sessionService;
+        this.rosterService = rosterService;
+    }
+
+    @GetMapping("/{id}/students")
+    @PreAuthorize("hasAnyRole('MANAGER', 'RECEPTIONIST', 'COACH')")
+    @Operation(summary = "List confirmed students of a session (FR-26; COACH only for sessions they teach)")
+    public ResponseEntity<ApiResponse<List<SessionStudentResponse>>> listStudents(
+            @AuthenticationPrincipal UserPrincipal principal,
+            @PathVariable Long id) {
+        return ResponseEntity.ok(ApiResponse.success(
+                rosterService.listStudents(principal.getId(), principal.getRole(), id)
+        ));
     }
 
     @GetMapping

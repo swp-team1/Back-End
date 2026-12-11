@@ -1,6 +1,7 @@
 package fpt.sportcentermanagement.modules.subscription.service;
 
 import fpt.sportcentermanagement.common.enums.NotificationType;
+import fpt.sportcentermanagement.common.enums.PackageType;
 import fpt.sportcentermanagement.common.enums.SubscriptionStatus;
 import fpt.sportcentermanagement.modules.membership.entity.MembershipPackage;
 import fpt.sportcentermanagement.modules.membership.repository.MembershipPackageRepository;
@@ -50,7 +51,8 @@ class MemberSubscriptionServiceTest {
         MemberSubscription current = activeSubscription(21L, member, today.plusDays(9));
         when(userRepository.findByIdForUpdateAndDeletedAtIsNull(8L)).thenReturn(Optional.of(member));
         when(packageRepository.findByIdAndDeletedAtIsNull(4L)).thenReturn(Optional.of(membershipPackage));
-        when(subscriptionRepository.existsByMemberIdAndStatus(8L, SubscriptionStatus.PENDING_PAYMENT))
+        when(subscriptionRepository.existsByMemberIdAndStatusAndPackageTypeAtPurchase(
+                8L, SubscriptionStatus.PENDING_PAYMENT, PackageType.GROUP_CLASS))
                 .thenReturn(false);
         when(subscriptionRepository.findByMemberIdAndStatusIn(eq(8L), any())).thenReturn(List.of(current));
         when(subscriptionRepository.save(any(MemberSubscription.class))).thenAnswer(invocation -> {
@@ -77,7 +79,8 @@ class MemberSubscriptionServiceTest {
         when(userRepository.findByIdForUpdateAndDeletedAtIsNull(8L)).thenReturn(Optional.of(member));
         when(subscriptionRepository.findByIdForUpdate(21L)).thenReturn(Optional.of(current));
         when(packageRepository.findByIdAndDeletedAtIsNull(4L)).thenReturn(Optional.of(membershipPackage));
-        when(subscriptionRepository.existsByMemberIdAndStatus(8L, SubscriptionStatus.PENDING_PAYMENT))
+        when(subscriptionRepository.existsByMemberIdAndStatusAndPackageTypeAtPurchase(
+                8L, SubscriptionStatus.PENDING_PAYMENT, PackageType.GROUP_CLASS))
                 .thenReturn(false);
         when(subscriptionRepository.findByMemberIdAndStatusIn(eq(8L), any())).thenReturn(List.of(current));
         when(subscriptionRepository.save(any(MemberSubscription.class))).thenAnswer(invocation -> {
@@ -160,6 +163,32 @@ class MemberSubscriptionServiceTest {
                 any()
         );
         verify(notificationService, times(2)).create(any(), any(), any(), any());
+    }
+
+    @Test
+    void ptPackageStartsTodayInParallelWithGroupClassAndSnapshotsDuration() {
+        LocalDate today = LocalDate.now(CENTER_ZONE);
+        User member = user(8L);
+        MembershipPackage ptPkg = membershipPackage(9L);
+        ptPkg.setPackageType(PackageType.PERSONAL_TRAINING);
+        ptPkg.setSessionDurationMinutes(45);
+
+        when(userRepository.findByIdForUpdateAndDeletedAtIsNull(8L)).thenReturn(Optional.of(member));
+        when(packageRepository.findByIdAndDeletedAtIsNull(9L)).thenReturn(Optional.of(ptPkg));
+        when(subscriptionRepository.existsByMemberIdAndStatusAndPackageTypeAtPurchase(
+                8L, SubscriptionStatus.PENDING_PAYMENT, PackageType.PERSONAL_TRAINING))
+                .thenReturn(false);
+        when(subscriptionRepository.save(any(MemberSubscription.class))).thenAnswer(inv -> {
+            MemberSubscription sub = inv.getArgument(0);
+            sub.setId(30L);
+            return sub;
+        });
+
+        var response = service.createPendingSubscription(8L, new CreateSubscriptionRequest(9L));
+
+        assertThat(response.startDate()).isEqualTo(today);
+        assertThat(response.packageType()).isEqualTo(PackageType.PERSONAL_TRAINING);
+        assertThat(response.sessionDurationMinutes()).isEqualTo(45);
     }
 
     private User user(Long id) {

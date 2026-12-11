@@ -1,5 +1,6 @@
 package fpt.sportcentermanagement.modules.membership.service;
 
+import fpt.sportcentermanagement.common.enums.PackageType;
 import fpt.sportcentermanagement.common.exception.BusinessException;
 import fpt.sportcentermanagement.common.exception.ResourceNotFoundException;
 import fpt.sportcentermanagement.modules.membership.dto.MembershipPackageRequest;
@@ -16,6 +17,9 @@ import java.util.List;
 @Service
 public class MembershipPackageService {
 
+    public static final List<Integer> PT_DURATIONS = List.of(30, 45, 60, 90);
+    public static final int DEFAULT_PT_DURATION_MINUTES = 60;
+
     private final MembershipPackageRepository packageRepository;
 
     public MembershipPackageService(MembershipPackageRepository packageRepository) {
@@ -24,14 +28,26 @@ public class MembershipPackageService {
 
     @Transactional(readOnly = true)
     public List<MembershipPackageResponse> listActivePackages() {
+        return listActivePackages(null);
+    }
+
+    @Transactional(readOnly = true)
+    public List<MembershipPackageResponse> listActivePackages(PackageType packageType) {
         return packageRepository.findByIsActiveTrueAndDeletedAtIsNullOrderByNameAsc().stream()
+                .filter(p -> packageType == null || p.getPackageType() == packageType)
                 .map(MembershipPackageResponse::from)
                 .toList();
     }
 
     @Transactional(readOnly = true)
     public List<MembershipPackageResponse> listPackagesForManager() {
+        return listPackagesForManager(null);
+    }
+
+    @Transactional(readOnly = true)
+    public List<MembershipPackageResponse> listPackagesForManager(PackageType packageType) {
         return packageRepository.findByDeletedAtIsNullOrderByNameAsc().stream()
+                .filter(p -> packageType == null || p.getPackageType() == packageType)
                 .map(MembershipPackageResponse::from)
                 .toList();
     }
@@ -83,5 +99,31 @@ public class MembershipPackageService {
         membershipPackage.setDurationDays(request.durationDays());
         membershipPackage.setSessionLimit(request.sessionLimit());
         membershipPackage.setIsActive(request.isActive());
+
+        PackageType type = request.packageType() != null ? request.packageType() : PackageType.GROUP_CLASS;
+        membershipPackage.setPackageType(type);
+        if (type == PackageType.PERSONAL_TRAINING) {
+            if (request.sessionLimit() == null) {
+                throw new BusinessException(HttpStatus.BAD_REQUEST, "PT packages require a session limit");
+            }
+            int duration = request.sessionDurationMinutes() != null
+                    ? request.sessionDurationMinutes()
+                    : DEFAULT_PT_DURATION_MINUTES;
+            if (!PT_DURATIONS.contains(duration)) {
+                throw new BusinessException(
+                        HttpStatus.BAD_REQUEST,
+                        "PT session duration must be one of " + PT_DURATIONS + " minutes"
+                );
+            }
+            membershipPackage.setSessionDurationMinutes(duration);
+        } else {
+            if (request.sessionDurationMinutes() != null) {
+                throw new BusinessException(
+                        HttpStatus.BAD_REQUEST,
+                        "Session duration only applies to PT packages"
+                );
+            }
+            membershipPackage.setSessionDurationMinutes(null);
+        }
     }
 }

@@ -101,6 +101,10 @@ public class ClassScheduleRuleService {
         ClassScheduleRule rule = ruleRepository.findByIdForUpdateAndDeletedAtIsNull(ruleId)
                 .filter(r -> Boolean.TRUE.equals(r.getIsActive()))
                 .orElseThrow(() -> new BusinessException(HttpStatus.BAD_REQUEST, "Active schedule rule not found"));
+        User coach = userRepository.findByIdForUpdateAndDeletedAtIsNull(rule.getCoach().getId())
+                .orElseThrow(() -> new ResourceNotFoundException("Coach", rule.getCoach().getId()));
+        Room room = roomRepository.findByIdForUpdateAndDeletedAtIsNull(rule.getRoom().getId())
+                .orElseThrow(() -> new ResourceNotFoundException("Room", rule.getRoom().getId()));
         if (fromDate == null || toDate == null || toDate.isBefore(fromDate)) {
             throw new BusinessException(HttpStatus.BAD_REQUEST, "Valid fromDate and toDate are required");
         }
@@ -117,7 +121,7 @@ public class ClassScheduleRuleService {
                         rule.getSportClass().getId()
                 )
                 .orElseThrow(() -> new ResourceNotFoundException("Sport class", rule.getSportClass().getId()));
-        int capacity = Math.min(sportClass.getMaxCapacity(), rule.getRoom().getCapacity());
+        int capacity = Math.min(sportClass.getMaxCapacity(), room.getCapacity());
         for (LocalDate date = effectiveStart; !date.isAfter(effectiveEnd); date = date.plusDays(1)) {
             if (date.getDayOfWeek() != rule.getDayOfWeek()) {
                 continue;
@@ -127,14 +131,14 @@ public class ClassScheduleRuleService {
                 continue;
             }
             classSessionService.assertNoScheduleConflicts(
-                    rule.getRoom().getId(), rule.getCoach().getId(), null,
+                    room.getId(), coach.getId(), null,
                     date, rule.getStartTime(), rule.getEndTime(), null
             );
             ClassSession session = new ClassSession();
             session.setSportClass(sportClass);
             session.setScheduleRule(rule);
-            session.setCoach(rule.getCoach());
-            session.setRoom(rule.getRoom());
+            session.setCoach(coach);
+            session.setRoom(room);
             session.setSessionDate(date);
             session.setStartTime(rule.getStartTime());
             session.setEndTime(rule.getEndTime());

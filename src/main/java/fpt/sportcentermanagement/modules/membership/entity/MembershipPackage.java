@@ -1,9 +1,12 @@
 package fpt.sportcentermanagement.modules.membership.entity;
 
 import fpt.sportcentermanagement.common.audit.BaseSoftDeletableEntity;
+import fpt.sportcentermanagement.common.enums.PackageType;
 import jakarta.persistence.CheckConstraint;
 import jakarta.persistence.Column;
 import jakarta.persistence.Entity;
+import jakarta.persistence.EnumType;
+import jakarta.persistence.Enumerated;
 import jakarta.persistence.Index;
 import jakarta.persistence.Table;
 import jakarta.persistence.UniqueConstraint;
@@ -53,4 +56,11 @@ public class MembershipPackage extends BaseSoftDeletableEntity {
 
     @Column(name = "is_active", nullable = false)
     private Boolean isActive = Boolean.TRUE;
+
+    @Enumerated(EnumType.STRING)
+    @Column(name = "package_type", nullable = false, length = 30)
+    private PackageType packageType = PackageType.GROUP_CLASS;
+
+    @Column(name = "session_duration_minutes")
+    private Integer sessionDurationMinutes;
 }

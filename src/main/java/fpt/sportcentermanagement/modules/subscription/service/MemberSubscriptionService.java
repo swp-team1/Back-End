@@ -1,6 +1,7 @@
 package fpt.sportcentermanagement.modules.subscription.service;
 
 import fpt.sportcentermanagement.common.enums.NotificationType;
+import fpt.sportcentermanagement.common.enums.PackageType;
 import fpt.sportcentermanagement.common.enums.SubscriptionStatus;
 import fpt.sportcentermanagement.common.enums.UserRole;
 import fpt.sportcentermanagement.common.exception.BusinessException;
@@ -134,7 +135,8 @@ public class MemberSubscriptionService {
 
         LocalDate today = LocalDate.now(centerZone);
         if (subscription.getEndDate().isBefore(today)) {
-            LocalDate newStartDate = nextStartDate(subscription.getMember().getId(), today);
+            LocalDate newStartDate = nextStartDate(
+                    subscription.getMember().getId(), today, subscription.getPackageTypeAtPurchase());
             setPeriod(subscription, newStartDate);
         }
 
@@ -218,7 +220,11 @@ public class MemberSubscriptionService {
     private SubscriptionResponse createPendingForMember(
             User member,
             MembershipPackage membershipPackage) {
-        if (subscriptionRepository.existsByMemberIdAndStatus(member.getId(), SubscriptionStatus.PENDING_PAYMENT)) {
+        PackageType packageType = membershipPackage.getPackageType() != null
+                ? membershipPackage.getPackageType()
+                : PackageType.GROUP_CLASS;
+        if (subscriptionRepository.existsByMemberIdAndStatusAndPackageTypeAtPurchase(
+                member.getId(), SubscriptionStatus.PENDING_PAYMENT, packageType)) {
             throw new BusinessException(
                     HttpStatus.CONFLICT,
                     "A subscription is already awaiting payment"
@@ -228,7 +234,7 @@ public class MemberSubscriptionService {
             throw new BusinessException(HttpStatus.BAD_REQUEST, "Paid subscriptions require a positive package price");
         }
 
-        LocalDate startDate = nextStartDate(member.getId(), LocalDate.now(centerZone));
+        LocalDate startDate = nextStartDate(member.getId(), LocalDate.now(centerZone), packageType);
         MemberSubscription subscription = new MemberSubscription();
         subscription.setMember(member);
         subscription.setMembershipPackage(membershipPackage);
@@ -237,12 +243,19 @@ public class MemberSubscriptionService {
         subscription.setDurationDaysAtPurchase(membershipPackage.getDurationDays());
         subscription.setSessionLimitAtPurchase(membershipPackage.getSessionLimit());
         subscription.setRemainingSessions(membershipPackage.getSessionLimit());
+        subscription.setPackageTypeAtPurchase(packageType);
+        subscription.setSessionDurationMinutesAtPurchase(
+                packageType == PackageType.PERSONAL_TRAINING ? membershipPackage.getSessionDurationMinutes() : null);
         setPeriod(subscription, startDate);
         return SubscriptionResponse.from(subscriptionRepository.save(subscription));
     }
 
-    private LocalDate nextStartDate(Long memberId, LocalDate today) {
+    private LocalDate nextStartDate(Long memberId, LocalDate today, PackageType packageType) {
+        if (packageType == PackageType.PERSONAL_TRAINING) {
+            return today;
+        }
         return subscriptionRepository.findByMemberIdAndStatusIn(memberId, PERIOD_STATUSES).stream()
+                .filter(s -> s.getPackageTypeAtPurchase() == PackageType.GROUP_CLASS)
                 .map(MemberSubscription::getEndDate)
                 .filter(endDate -> !endDate.isBefore(today))
                 .max(LocalDate::compareTo)

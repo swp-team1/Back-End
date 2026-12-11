@@ -30,6 +30,7 @@ import static org.assertj.core.api.Assertions.assertThatThrownBy;
 import static org.mockito.ArgumentMatchers.any;
 import static org.mockito.ArgumentMatchers.eq;
 import static org.mockito.Mockito.verify;
+import static org.mockito.Mockito.never;
 import static org.mockito.Mockito.verifyNoInteractions;
 import static org.mockito.Mockito.when;
 
@@ -66,6 +67,13 @@ class EmailOtpServiceTest {
     void sendOtpInvalidatesPreviousStoresHashAndSendsEmail() {
         User user = activeMember(10L, "member@example.com");
         when(userRepository.findByEmailIgnoreCase("member@example.com")).thenReturn(Optional.of(user));
+        when(userRepository.findByIdForUpdateAndDeletedAtIsNull(10L)).thenReturn(Optional.of(user));
+        when(otpTokenRepository.existsByEmailIgnoreCaseAndPurposeAndCreatedAtGreaterThanEqual(
+                eq("member@example.com"), eq(OtpPurpose.EMAIL_VERIFICATION), any(Instant.class)
+        )).thenReturn(false);
+        when(otpTokenRepository.countByEmailIgnoreCaseAndPurposeAndCreatedAtGreaterThanEqual(
+                eq("member@example.com"), eq(OtpPurpose.EMAIL_VERIFICATION), any(Instant.class)
+        )).thenReturn(0L);
         when(otpTokenRepository.save(any(EmailOtpToken.class))).thenAnswer(inv -> inv.getArgument(0));
 
         emailOtpService.sendOtp(new SendOtpRequest(" MEMBER@Example.com ", OtpPurpose.EMAIL_VERIFICATION));
@@ -98,6 +106,22 @@ class EmailOtpServiceTest {
         emailOtpService.sendOtp(new SendOtpRequest("missing@example.com", OtpPurpose.EMAIL_VERIFICATION));
 
         verifyNoInteractions(otpTokenRepository, emailService);
+    }
+
+    @Test
+    void sendOtpSilentlyEnforcesResendCooldown() {
+        User user = activeMember(13L, "member@example.com");
+        when(userRepository.findByEmailIgnoreCase("member@example.com")).thenReturn(Optional.of(user));
+        when(userRepository.findByIdForUpdateAndDeletedAtIsNull(13L)).thenReturn(Optional.of(user));
+        when(otpTokenRepository.existsByEmailIgnoreCaseAndPurposeAndCreatedAtGreaterThanEqual(
+                eq("member@example.com"), eq(OtpPurpose.EMAIL_VERIFICATION), any(Instant.class)
+        )).thenReturn(true);
+
+        emailOtpService.sendOtp(new SendOtpRequest("member@example.com", OtpPurpose.EMAIL_VERIFICATION));
+
+        verifyNoInteractions(emailService);
+        verify(otpTokenRepository, never()).save(any(EmailOtpToken.class));
+        verify(otpTokenRepository, never()).invalidateAllUnused(any(), any(), any());
     }
 
     @Test

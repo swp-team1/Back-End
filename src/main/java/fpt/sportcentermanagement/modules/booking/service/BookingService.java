@@ -3,6 +3,8 @@ package fpt.sportcentermanagement.modules.booking.service;
 import fpt.sportcentermanagement.common.enums.BookingCreditStatus;
 import fpt.sportcentermanagement.common.enums.BookingStatus;
 import fpt.sportcentermanagement.common.enums.ClassSessionStatus;
+import fpt.sportcentermanagement.common.enums.PackageType;
+import fpt.sportcentermanagement.common.enums.PtBookingStatus;
 import fpt.sportcentermanagement.common.enums.SubscriptionStatus;
 import fpt.sportcentermanagement.common.enums.UserRole;
 import fpt.sportcentermanagement.common.exception.BusinessException;
@@ -14,6 +16,7 @@ import fpt.sportcentermanagement.modules.booking.entity.ClassBooking;
 import fpt.sportcentermanagement.modules.booking.repository.ClassBookingRepository;
 import fpt.sportcentermanagement.modules.classmanagement.entity.ClassSession;
 import fpt.sportcentermanagement.modules.classmanagement.repository.ClassSessionRepository;
+import fpt.sportcentermanagement.modules.pt.repository.PtBookingRepository;
 import fpt.sportcentermanagement.modules.subscription.entity.MemberSubscription;
 import fpt.sportcentermanagement.modules.subscription.repository.MemberSubscriptionRepository;
 import fpt.sportcentermanagement.modules.user.entity.User;
@@ -37,6 +40,7 @@ public class BookingService {
     private final ClassSessionRepository classSessionRepository;
     private final MemberSubscriptionRepository subscriptionRepository;
     private final UserRepository userRepository;
+    private final PtBookingRepository ptBookingRepository;
     private final ZoneId centerZone;
     private final long cancelCutoffHours;
 
@@ -45,7 +49,18 @@ public class BookingService {
             ClassSessionRepository classSessionRepository,
             MemberSubscriptionRepository subscriptionRepository,
             String centerTimeZone) {
-        this(bookingRepository, classSessionRepository, subscriptionRepository, null, centerTimeZone, 12L);
+        this(bookingRepository, classSessionRepository, subscriptionRepository, null, null, centerTimeZone, 12L);
+    }
+
+    public BookingService(
+            ClassBookingRepository bookingRepository,
+            ClassSessionRepository classSessionRepository,
+            MemberSubscriptionRepository subscriptionRepository,
+            UserRepository userRepository,
+            String centerTimeZone,
+            long cancelCutoffHours) {
+        this(bookingRepository, classSessionRepository, subscriptionRepository,
+                userRepository, null, centerTimeZone, cancelCutoffHours);
     }
 
     @Autowired
@@ -54,12 +69,14 @@ public class BookingService {
             ClassSessionRepository classSessionRepository,
             MemberSubscriptionRepository subscriptionRepository,
             UserRepository userRepository,
+            PtBookingRepository ptBookingRepository,
             @Value("${app.center.time-zone:Asia/Ho_Chi_Minh}") String centerTimeZone,
             @Value("${app.booking.cancel-cutoff-hours:12}") long cancelCutoffHours) {
         this.bookingRepository = bookingRepository;
         this.classSessionRepository = classSessionRepository;
         this.subscriptionRepository = subscriptionRepository;
         this.userRepository = userRepository;
+        this.ptBookingRepository = ptBookingRepository;
         this.centerZone = ZoneId.of(centerTimeZone);
         this.cancelCutoffHours = Math.max(0L, cancelCutoffHours);
     }
@@ -111,12 +128,13 @@ public class BookingService {
     }
 
     private BookingResponse doCreateBooking(Long memberId, Long actorId, Long classSessionId, Long subscriptionId) {
+        // Share the member-row lock with PT booking so cross-type overlap checks cannot race.
         if (userRepository != null) {
-            User member = userRepository.findByIdForUpdateAndDeletedAtIsNull(memberId)
+            userRepository.findByIdForUpdateAndDeletedAtIsNull(memberId)
+                    .filter(user -> user.getRole() == UserRole.MEMBER
+                            && user.getAccountStatus()
+                            == fpt.sportcentermanagement.common.enums.AccountStatus.ACTIVE)
                     .orElseThrow(() -> new ResourceNotFoundException("Member", memberId));
-            if (member.getRole() != UserRole.MEMBER) {
-                throw new ResourceNotFoundException("Member", memberId);
-            }
         }
         ClassSession session = classSessionRepository.findByIdForUpdate(classSessionId)
                 .orElseThrow(() -> new ResourceNotFoundException("Class session", classSessionId));
@@ -128,6 +146,10 @@ public class BookingService {
         }
         if (subscription.getStatus() != SubscriptionStatus.ACTIVE) {
             throw new BusinessException(HttpStatus.CONFLICT, "Subscription is not active");
+        }
+        if (subscription.getPackageTypeAtPurchase() != null
+                && subscription.getPackageTypeAtPurchase() != PackageType.GROUP_CLASS) {
+            throw new BusinessException(HttpStatus.CONFLICT, "Personal training subscriptions cannot be used for group classes");
         }
         if (session.getStatus() != ClassSessionStatus.SCHEDULED) {
             throw new BusinessException(HttpStatus.CONFLICT, "Class session is not available for booking");
@@ -154,14 +176,25 @@ public class BookingService {
         )) {
             throw new BusinessException(HttpStatus.CONFLICT, "Member already has an active booking for this session");
         }
-        if (bookingRepository.existsOverlappingBooking(
+        if (ptBookingRepository != null && ptBookingRepository.existsMemberOverlap(
                 memberId,
-                BookingStatus.CONFIRMED,
                 session.getSessionDate(),
                 session.getStartTime(),
-                session.getEndTime()
+                session.getEndTime(),
+                PtBookingStatus.CANCELLED
         )) {
-            throw new BusinessException(HttpStatus.CONFLICT, "Member already has a booking that overlaps this session");
+            throw new BusinessException(HttpStatus.CONFLICT, "Member has an overlapping PT session at this time");
+        }
+        if (bookingRepository.existsMemberSessionOverlap(
+                memberId,
+                session.getSessionDate(),
+                session.getStartTime(),
+                session.getEndTime(),
+                BookingStatus.CONFIRMED,
+                ClassSessionStatus.CANCELLED,
+                session.getId()
+        )) {
+            throw new BusinessException(HttpStatus.CONFLICT, "Member has a booking that overlaps another class session");
         }
         if (session.getCurrentBookings() >= session.getCapacity()) {
             throw new BusinessException(HttpStatus.CONFLICT, "Class session is full");

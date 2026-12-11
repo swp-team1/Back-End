@@ -123,6 +123,19 @@ public interface ClassSessionRepository extends JpaRepository<ClassSession, Long
 
     @Query("""
             select s from ClassSession s
+            where s.deletedAt is null
+              and s.status <> :cancelledStatus
+              and (s.coach.id = :coachId or s.substituteCoach.id = :coachId)
+              and s.sessionDate = :sessionDate
+            """)
+    List<ClassSession> findActiveByCoachAndDate(
+            @Param("coachId") Long coachId,
+            @Param("sessionDate") LocalDate sessionDate,
+            @Param("cancelledStatus") ClassSessionStatus cancelledStatus
+    );
+
+    @Query("""
+            select s from ClassSession s
             join fetch s.sportClass sc
             where s.deletedAt is null
               and s.status <> :cancelledStatus

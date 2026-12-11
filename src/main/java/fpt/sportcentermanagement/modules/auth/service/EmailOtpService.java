@@ -16,6 +16,7 @@ import fpt.sportcentermanagement.security.JwtService;
 import org.slf4j.Logger;
 import org.slf4j.LoggerFactory;
 import org.springframework.beans.factory.annotation.Value;
+import org.springframework.beans.factory.annotation.Autowired;
 import org.springframework.http.HttpStatus;
 import org.springframework.stereotype.Service;
 import org.springframework.transaction.annotation.Transactional;
@@ -41,6 +42,7 @@ public class EmailOtpService {
     private final int expirationMinutes;
     private final int maxAttempts;
     private final boolean logOtpInDev;
+    private final long resendCooldownSeconds;
     private final SecureRandom secureRandom = new SecureRandom();
 
     public EmailOtpService(
@@ -51,6 +53,20 @@ public class EmailOtpService {
             @Value("${app.auth.otp.expiration-minutes:5}") int expirationMinutes,
             @Value("${app.auth.otp.max-attempts:5}") int maxAttempts,
             @Value("${app.auth.log-reset-token:false}") boolean logOtpInDev) {
+        this(otpTokenRepository, userRepository, jwtService, emailService, expirationMinutes,
+                maxAttempts, logOtpInDev, 60L);
+    }
+
+    @Autowired
+    public EmailOtpService(
+            EmailOtpTokenRepository otpTokenRepository,
+            UserRepository userRepository,
+            JwtService jwtService,
+            EmailService emailService,
+            @Value("${app.auth.otp.expiration-minutes:5}") int expirationMinutes,
+            @Value("${app.auth.otp.max-attempts:5}") int maxAttempts,
+            @Value("${app.auth.log-reset-token:false}") boolean logOtpInDev,
+            @Value("${app.auth.otp.resend-cooldown-seconds:60}") long resendCooldownSeconds) {
         this.otpTokenRepository = otpTokenRepository;
         this.userRepository = userRepository;
         this.jwtService = jwtService;
@@ -58,6 +74,7 @@ public class EmailOtpService {
         this.expirationMinutes = expirationMinutes > 0 ? expirationMinutes : 5;
         this.maxAttempts = maxAttempts > 0 ? maxAttempts : 5;
         this.logOtpInDev = logOtpInDev;
+        this.resendCooldownSeconds = Math.max(1L, resendCooldownSeconds);
     }
 
     @Transactional
@@ -74,7 +91,18 @@ public class EmailOtpService {
             return;
         }
 
+        // Serialize sends per account, then enforce a silent cooldown so the public endpoint
+        // cannot be used to repeatedly send mail or to reveal whether an address is registered.
+        user = userRepository.findByIdForUpdateAndDeletedAtIsNull(user.getId()).orElse(null);
         Instant now = Instant.now();
+        if (user == null || user.getAccountStatus() != AccountStatus.ACTIVE
+                || otpTokenRepository.existsByEmailIgnoreCaseAndPurposeAndCreatedAtGreaterThanEqual(
+                normalizedEmail, purpose, now.minusSeconds(resendCooldownSeconds))
+                || otpTokenRepository.countByEmailIgnoreCaseAndPurposeAndCreatedAtGreaterThanEqual(
+                normalizedEmail, purpose, now.minus(Duration.ofHours(1))) >= 5) {
+            return;
+        }
+
         otpTokenRepository.invalidateAllUnused(normalizedEmail, purpose, now);
 
         String otpCode = generateSixDigitOtp();

@@ -65,6 +65,22 @@ class AttendanceServiceTest {
     }
 
     @Test
+    void canRecordAbsentForConfirmedMemberOnSessionDate() {
+        User coach = user(1L, UserRole.COACH);
+        User member = user(2L, UserRole.MEMBER);
+        when(sessionRepository.findByIdForUpdate(10L)).thenReturn(Optional.of(session(coach)));
+        when(userRepository.findByIdAndDeletedAtIsNull(2L)).thenReturn(Optional.of(member));
+        when(userRepository.findByIdAndDeletedAtIsNull(1L)).thenReturn(Optional.of(coach));
+        when(bookingRepository.hasActiveBooking(10L, 2L, BookingStatus.CONFIRMED)).thenReturn(true);
+        when(attendanceRepository.findByClassSessionIdAndMemberId(10L, 2L)).thenReturn(Optional.empty());
+        when(attendanceRepository.save(any(AttendanceRecord.class))).thenAnswer(invocation -> invocation.getArgument(0));
+
+        var response = service.markAttendance(1L, UserRole.COACH, 10L, 2L, AttendanceStatus.ABSENT);
+
+        assertThat(response.status()).isEqualTo(AttendanceStatus.ABSENT);
+    }
+
+    @Test
     void rejectsCheckInWithoutConfirmedBooking() {
         User coach = user(1L, UserRole.COACH);
         when(sessionRepository.findByIdForUpdate(10L)).thenReturn(Optional.of(session(coach)));

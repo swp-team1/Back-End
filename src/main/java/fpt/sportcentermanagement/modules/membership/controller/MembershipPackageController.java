@@ -1,6 +1,7 @@
 package fpt.sportcentermanagement.modules.membership.controller;
 
 import fpt.sportcentermanagement.common.response.ApiResponse;
+import fpt.sportcentermanagement.common.enums.PackageType;
 import fpt.sportcentermanagement.modules.membership.dto.MembershipPackageRequest;
 import fpt.sportcentermanagement.modules.membership.dto.MembershipPackageResponse;
 import fpt.sportcentermanagement.modules.membership.service.MembershipPackageService;
@@ -16,6 +17,7 @@ import org.springframework.web.bind.annotation.PostMapping;
 import org.springframework.web.bind.annotation.PutMapping;
 import org.springframework.web.bind.annotation.RequestBody;
 import org.springframework.web.bind.annotation.RequestMapping;
+import org.springframework.web.bind.annotation.RequestParam;
 import org.springframework.web.bind.annotation.RestController;
 
 import java.util.List;
@@ -32,14 +34,16 @@ public class MembershipPackageController {
     }
 
     @GetMapping
-    public ResponseEntity<ApiResponse<List<MembershipPackageResponse>>> listActivePackages() {
-        return ResponseEntity.ok(ApiResponse.success(packageService.listActivePackages()));
+    public ResponseEntity<ApiResponse<List<MembershipPackageResponse>>> listActivePackages(
+            @RequestParam(required = false) PackageType packageType) {
+        return ResponseEntity.ok(ApiResponse.success(packageService.listActivePackages(packageType)));
     }
 
     @GetMapping("/manage")
     @PreAuthorize("hasRole('MANAGER')")
-    public ResponseEntity<ApiResponse<List<MembershipPackageResponse>>> listPackagesForManager() {
-        return ResponseEntity.ok(ApiResponse.success(packageService.listPackagesForManager()));
+    public ResponseEntity<ApiResponse<List<MembershipPackageResponse>>> listPackagesForManager(
+            @RequestParam(required = false) PackageType packageType) {
+        return ResponseEntity.ok(ApiResponse.success(packageService.listPackagesForManager(packageType)));
     }
 
     @PostMapping

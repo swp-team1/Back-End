@@ -1,5 +1,6 @@
 package fpt.sportcentermanagement.modules.subscription.dto;
 
+import fpt.sportcentermanagement.common.enums.PackageType;
 import fpt.sportcentermanagement.common.enums.SubscriptionStatus;
 import fpt.sportcentermanagement.modules.subscription.entity.MemberSubscription;
 
@@ -14,7 +15,9 @@ public record SubscriptionResponse(
         BigDecimal price,
         LocalDate startDate,
         LocalDate endDate,
-        Integer remainingSessions
+        Integer remainingSessions,
+        PackageType packageType,
+        Integer sessionDurationMinutes
 ) {
     public static SubscriptionResponse from(MemberSubscription subscription) {
         return new SubscriptionResponse(
@@ -25,7 +28,9 @@ public record SubscriptionResponse(
                 subscription.getPriceAtPurchase(),
                 subscription.getStartDate(),
                 subscription.getEndDate(),
-                subscription.getRemainingSessions()
+                subscription.getRemainingSessions(),
+                subscription.getPackageTypeAtPurchase(),
+                subscription.getSessionDurationMinutesAtPurchase()
         );
     }
 }

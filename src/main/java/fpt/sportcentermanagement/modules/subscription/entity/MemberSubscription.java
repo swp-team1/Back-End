@@ -1,6 +1,7 @@
 package fpt.sportcentermanagement.modules.subscription.entity;
 
 import fpt.sportcentermanagement.common.audit.BaseAuditableEntity;
+import fpt.sportcentermanagement.common.enums.PackageType;
 import fpt.sportcentermanagement.common.enums.SubscriptionStatus;
 import fpt.sportcentermanagement.modules.membership.entity.MembershipPackage;
 import fpt.sportcentermanagement.modules.user.entity.User;
@@ -88,4 +89,11 @@ public class MemberSubscription extends BaseAuditableEntity {
 
     @Column(name = "activated_at")
     private Instant activatedAt;
+
+    @Enumerated(EnumType.STRING)
+    @Column(name = "package_type_at_purchase", nullable = false, length = 30)
+    private PackageType packageTypeAtPurchase = PackageType.GROUP_CLASS;
+
+    @Column(name = "session_duration_minutes_at_purchase")
+    private Integer sessionDurationMinutesAtPurchase;
 }

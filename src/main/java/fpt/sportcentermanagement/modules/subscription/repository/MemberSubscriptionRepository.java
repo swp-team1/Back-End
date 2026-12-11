@@ -1,5 +1,6 @@
 package fpt.sportcentermanagement.modules.subscription.repository;
 
+import fpt.sportcentermanagement.common.enums.PackageType;
 import fpt.sportcentermanagement.common.enums.SubscriptionStatus;
 import fpt.sportcentermanagement.modules.subscription.entity.MemberSubscription;
 import jakarta.persistence.LockModeType;
@@ -26,6 +27,12 @@ public interface MemberSubscriptionRepository extends JpaRepository<MemberSubscr
     );
 
     boolean existsByMemberIdAndStatus(Long memberId, SubscriptionStatus status);
+
+    boolean existsByMemberIdAndStatusAndPackageTypeAtPurchase(
+            Long memberId,
+            SubscriptionStatus status,
+            PackageType packageType
+    );
 
     @Query("""
             select subscription.id from MemberSubscription subscription

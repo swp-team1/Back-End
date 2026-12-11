@@ -5,6 +5,7 @@ import fpt.sportcentermanagement.common.enums.BookingCreditStatus;
 import fpt.sportcentermanagement.common.enums.BookingStatus;
 import fpt.sportcentermanagement.common.enums.ClassSessionStatus;
 import fpt.sportcentermanagement.common.enums.NotificationType;
+import fpt.sportcentermanagement.common.enums.PtBookingStatus;
 import fpt.sportcentermanagement.common.enums.UserRole;
 import fpt.sportcentermanagement.common.exception.BusinessException;
 import fpt.sportcentermanagement.common.exception.ResourceNotFoundException;
@@ -19,11 +20,13 @@ import fpt.sportcentermanagement.modules.classmanagement.repository.SportClassRe
 import fpt.sportcentermanagement.modules.facility.entity.Room;
 import fpt.sportcentermanagement.modules.facility.repository.RoomRepository;
 import fpt.sportcentermanagement.modules.notification.service.NotificationService;
+import fpt.sportcentermanagement.modules.pt.repository.PtBookingRepository;
 import fpt.sportcentermanagement.modules.subscription.entity.MemberSubscription;
 import fpt.sportcentermanagement.modules.subscription.repository.MemberSubscriptionRepository;
 import fpt.sportcentermanagement.modules.user.entity.User;
 import fpt.sportcentermanagement.modules.user.repository.UserRepository;
 import jakarta.persistence.criteria.Predicate;
+import org.springframework.beans.factory.annotation.Autowired;
 import org.springframework.beans.factory.annotation.Value;
 import org.springframework.data.domain.Sort;
 import org.springframework.data.jpa.domain.Specification;
@@ -40,11 +43,13 @@ import java.time.ZoneId;
 import java.time.temporal.TemporalAdjusters;
 import java.util.ArrayList;
 import java.util.Comparator;
+import java.util.HashSet;
 import java.util.List;
 import java.util.Map;
 import java.util.Objects;
 import java.util.TreeMap;
 import java.util.TreeSet;
+import java.util.Set;
 
 @Service
 public class ClassSessionService {
@@ -56,6 +61,7 @@ public class ClassSessionService {
     private final ClassBookingRepository bookingRepository;
     private final MemberSubscriptionRepository subscriptionRepository;
     private final NotificationService notificationService;
+    private final PtBookingRepository ptBookingRepository;
     private final ZoneId centerZone;
 
     public ClassSessionService(
@@ -66,6 +72,21 @@ public class ClassSessionService {
             ClassBookingRepository bookingRepository,
             MemberSubscriptionRepository subscriptionRepository,
             NotificationService notificationService,
+            String centerTimeZone) {
+        this(sessionRepository, sportClassRepository, roomRepository, userRepository, bookingRepository,
+                subscriptionRepository, notificationService, null, centerTimeZone);
+    }
+
+    @Autowired
+    public ClassSessionService(
+            ClassSessionRepository sessionRepository,
+            SportClassRepository sportClassRepository,
+            RoomRepository roomRepository,
+            UserRepository userRepository,
+            ClassBookingRepository bookingRepository,
+            MemberSubscriptionRepository subscriptionRepository,
+            NotificationService notificationService,
+            PtBookingRepository ptBookingRepository,
             @Value("${app.center.time-zone:Asia/Ho_Chi_Minh}") String centerTimeZone) {
         this.sessionRepository = sessionRepository;
         this.sportClassRepository = sportClassRepository;
@@ -74,6 +95,7 @@ public class ClassSessionService {
         this.bookingRepository = bookingRepository;
         this.subscriptionRepository = subscriptionRepository;
         this.notificationService = notificationService;
+        this.ptBookingRepository = ptBookingRepository;
         this.centerZone = ZoneId.of(centerTimeZone);
     }
 
@@ -147,10 +169,13 @@ public class ClassSessionService {
     public ClassSessionResponse create(ClassSessionRequest request) {
         validateTimeRange(request.startTime(), request.endTime());
 
+        lockUserRows(java.util.stream.Stream.of(request.coachId(), request.substituteCoachId())
+                .filter(Objects::nonNull)
+                .toList());
         SportClass sportClass = sportClassRepository.findByIdForUpdateAndDeletedAtIsNull(request.sportClassId())
                 .filter(sc -> Boolean.TRUE.equals(sc.getIsActive()))
                 .orElseThrow(() -> new BusinessException(HttpStatus.BAD_REQUEST, "Active sport class not found"));
-        Room room = roomRepository.findByIdAndDeletedAtIsNull(request.roomId())
+        Room room = roomRepository.findByIdForUpdateAndDeletedAtIsNull(request.roomId())
                 .filter(r -> Boolean.TRUE.equals(r.getIsActive()))
                 .orElseThrow(() -> new BusinessException(HttpStatus.BAD_REQUEST, "Active room not found"));
         User coach = requireActiveCoach(request.coachId(), "Primary coach");
@@ -206,10 +231,29 @@ public class ClassSessionService {
                 sportClass = lockedSportClass;
             }
         }
+        List<ClassBooking> previouslyConfirmed = lockConfirmedBookings(id);
+        Set<Long> lockedMemberIds = previouslyConfirmed.stream()
+                .map(booking -> booking.getMember().getId())
+                .collect(java.util.stream.Collectors.toCollection(HashSet::new));
+        List<Long> userIdsToLock = new ArrayList<>(lockedMemberIds);
+        userIdsToLock.add(request.coachId());
+        if (request.substituteCoachId() != null) {
+            userIdsToLock.add(request.substituteCoachId());
+        }
+        lockUserRows(userIdsToLock);
+        Room lockedRoom = roomRepository.findByIdForUpdateAndDeletedAtIsNull(request.roomId())
+                .orElseThrow(() -> new BusinessException(HttpStatus.BAD_REQUEST, "Active room not found"));
         ClassSession session = sessionRepository.findByIdForUpdate(id)
                 .orElseThrow(() -> new ResourceNotFoundException("Class session", id));
+        List<ClassBooking> confirmedBookings = lockConfirmedBookings(id);
         if (!snapshotSportClassId.equals(session.getSportClass().getId())) {
             throw new BusinessException(HttpStatus.CONFLICT, "Class session changed concurrently; retry the update");
+        }
+        if (confirmedBookings.stream().anyMatch(b -> !lockedMemberIds.contains(b.getMember().getId()))) {
+            throw new BusinessException(
+                    HttpStatus.CONFLICT,
+                    "A booking changed while the session was being updated; retry the schedule change"
+            );
         }
         if (!Boolean.TRUE.equals(sportClass.getIsActive())) {
             throw new BusinessException(HttpStatus.BAD_REQUEST, "Active sport class not found");
@@ -228,9 +272,10 @@ public class ClassSessionService {
             throw new BusinessException(HttpStatus.CONFLICT, "Cancelled class sessions cannot be reopened");
         }
 
-        Room room = roomRepository.findByIdAndDeletedAtIsNull(request.roomId())
-                .filter(r -> Boolean.TRUE.equals(r.getIsActive()))
-                .orElseThrow(() -> new BusinessException(HttpStatus.BAD_REQUEST, "Active room not found"));
+        Room room = lockedRoom;
+        if (!Boolean.TRUE.equals(room.getIsActive())) {
+            throw new BusinessException(HttpStatus.BAD_REQUEST, "Active room not found");
+        }
         User coach = requireActiveCoach(request.coachId(), "Primary coach");
         User subCoach = request.substituteCoachId() != null
                 ? requireActiveCoach(request.substituteCoachId(), "Substitute coach")
@@ -258,6 +303,35 @@ public class ClassSessionService {
         ClassSessionStatus previousStatus = session.getStatus();
         ClassSessionStatus nextStatus = request.status() != null ? request.status() : previousStatus;
         if (nextStatus != ClassSessionStatus.CANCELLED) {
+            for (ClassBooking booking : confirmedBookings) {
+                Long memberId = booking.getMember().getId();
+                if (ptBookingRepository != null && ptBookingRepository.existsMemberOverlap(
+                        memberId,
+                        request.sessionDate(),
+                        request.startTime(),
+                        request.endTime(),
+                        PtBookingStatus.CANCELLED
+                )) {
+                    throw new BusinessException(
+                            HttpStatus.CONFLICT,
+                            "A member booked in this session has an overlapping PT appointment"
+                    );
+                }
+                if (bookingRepository.existsMemberSessionOverlap(
+                        memberId,
+                        request.sessionDate(),
+                        request.startTime(),
+                        request.endTime(),
+                        BookingStatus.CONFIRMED,
+                        ClassSessionStatus.CANCELLED,
+                        id
+                )) {
+                    throw new BusinessException(
+                            HttpStatus.CONFLICT,
+                            "A member booked in this session has another overlapping class booking"
+                    );
+                }
+            }
             assertNoScheduleConflicts(
                     room.getId(), coach.getId(), subCoach != null ? subCoach.getId() : null,
                     request.sessionDate(), request.startTime(), request.endTime(), id
@@ -297,6 +371,7 @@ public class ClassSessionService {
 
     @Transactional
     public void delete(Long id, Long actorId) {
+        lockConfirmedBookings(id);
         ClassSession session = sessionRepository.findByIdForUpdate(id)
                 .orElseThrow(() -> new ResourceNotFoundException("Class session", id));
         session.setStatus(ClassSessionStatus.CANCELLED);
@@ -345,9 +420,17 @@ public class ClassSessionService {
                 coachId, sessionDate, startTime, endTime, excludeSessionId, ClassSessionStatus.CANCELLED)) {
             throw new BusinessException(HttpStatus.CONFLICT, "Primary coach has an overlapping class session");
         }
+        if (ptBookingRepository != null && ptBookingRepository.existsCoachOverlap(
+                coachId, sessionDate, startTime, endTime, PtBookingStatus.CANCELLED)) {
+            throw new BusinessException(HttpStatus.CONFLICT, "Primary coach has an overlapping PT session");
+        }
         if (subCoachId != null && sessionRepository.existsCoachOverlap(
                 subCoachId, sessionDate, startTime, endTime, excludeSessionId, ClassSessionStatus.CANCELLED)) {
             throw new BusinessException(HttpStatus.CONFLICT, "Substitute coach has an overlapping class session");
+        }
+        if (subCoachId != null && ptBookingRepository != null && ptBookingRepository.existsCoachOverlap(
+                subCoachId, sessionDate, startTime, endTime, PtBookingStatus.CANCELLED)) {
+            throw new BusinessException(HttpStatus.CONFLICT, "Substitute coach has an overlapping PT session");
         }
     }
 
@@ -430,6 +513,29 @@ public class ClassSessionService {
         return userRepository.findByIdAndDeletedAtIsNull(coachId)
                 .filter(u -> u.getRole() == UserRole.COACH && u.getAccountStatus() == AccountStatus.ACTIVE)
                 .orElseThrow(() -> new BusinessException(HttpStatus.BAD_REQUEST, label + " must be an active coach"));
+    }
+
+    private void lockUserRows(List<Long> userIds) {
+        userIds.stream()
+                .filter(Objects::nonNull)
+                .distinct()
+                .sorted()
+                .forEach(userId -> userRepository.findByIdForUpdateAndDeletedAtIsNull(userId)
+                        .orElseThrow(() -> new ResourceNotFoundException("User", userId)));
+    }
+
+    private List<ClassBooking> lockConfirmedBookings(Long sessionId) {
+        List<Long> bookingIds = bookingRepository
+                .findByClassSessionIdAndStatusAndDeletedAtIsNull(sessionId, BookingStatus.CONFIRMED)
+                .stream()
+                .map(ClassBooking::getId)
+                .sorted()
+                .toList();
+        return bookingIds.stream()
+                .map(id -> bookingRepository.findByIdForUpdate(id).orElse(null))
+                .filter(Objects::nonNull)
+                .filter(booking -> booking.getStatus() == BookingStatus.CONFIRMED)
+                .toList();
     }
 
     private ClassSession requireSession(Long id) {

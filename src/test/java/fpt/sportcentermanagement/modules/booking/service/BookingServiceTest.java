@@ -3,6 +3,7 @@ package fpt.sportcentermanagement.modules.booking.service;
 import fpt.sportcentermanagement.common.enums.BookingCreditStatus;
 import fpt.sportcentermanagement.common.enums.BookingStatus;
 import fpt.sportcentermanagement.common.enums.ClassSessionStatus;
+import fpt.sportcentermanagement.common.enums.PackageType;
 import fpt.sportcentermanagement.common.enums.SubscriptionStatus;
 import fpt.sportcentermanagement.common.enums.UserRole;
 import fpt.sportcentermanagement.common.exception.BusinessException;
@@ -143,12 +144,14 @@ class BookingServiceTest {
 
     @Test
     void rejectsOverlappingBookingForMemberBeforeConsumingCredit() {
-        when(bookingRepository.existsOverlappingBooking(
+        when(bookingRepository.existsMemberSessionOverlap(
                 MEMBER_ID,
-                BookingStatus.CONFIRMED,
                 session.getSessionDate(),
                 session.getStartTime(),
-                session.getEndTime()
+                session.getEndTime(),
+                BookingStatus.CONFIRMED,
+                ClassSessionStatus.CANCELLED,
+                session.getId()
         )).thenReturn(true);
 
         assertThatThrownBy(() -> bookingService.createBooking(
@@ -172,12 +175,14 @@ class BookingServiceTest {
         staff.setRole(UserRole.RECEPTIONIST);
         when(userRepository.findByIdAndDeletedAtIsNull(MEMBER_ID)).thenReturn(Optional.of(member));
         when(userRepository.findByIdAndDeletedAtIsNull(99L)).thenReturn(Optional.of(staff));
-        when(bookingRepository.existsOverlappingBooking(
+        when(bookingRepository.existsMemberSessionOverlap(
                 MEMBER_ID,
-                BookingStatus.CONFIRMED,
                 session.getSessionDate(),
                 session.getStartTime(),
-                session.getEndTime()
+                session.getEndTime(),
+                BookingStatus.CONFIRMED,
+                ClassSessionStatus.CANCELLED,
+                session.getId()
         )).thenReturn(true);
 
         assertThatThrownBy(() -> bookingService.createBookingForMemberByStaff(
@@ -359,5 +364,18 @@ class BookingServiceTest {
         InOrder lockOrder = inOrder(classSessionRepository, bookingRepository);
         lockOrder.verify(classSessionRepository).findByIdForUpdate(SESSION_ID);
         lockOrder.verify(bookingRepository).findByIdForUpdate(77L);
+    }
+
+    @Test
+    void rejectsPtSubscriptionForGroupClassBooking() {
+        subscription.setPackageTypeAtPurchase(PackageType.PERSONAL_TRAINING);
+
+        assertThatThrownBy(() -> bookingService.createBooking(
+                MEMBER_ID, new CreateBookingRequest(SESSION_ID, SUBSCRIPTION_ID)))
+                .isInstanceOfSatisfying(BusinessException.class, ex -> {
+                    assertThat(ex.getStatus()).isEqualTo(HttpStatus.CONFLICT);
+                    assertThat(ex.getMessage()).contains("Personal training");
+                });
+        verify(bookingRepository, never()).save(any());
     }
 }

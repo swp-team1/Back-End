@@ -1,5 +1,6 @@
 package fpt.sportcentermanagement.modules.membership.dto;
 
+import fpt.sportcentermanagement.common.enums.PackageType;
 import fpt.sportcentermanagement.modules.membership.entity.MembershipPackage;
 
 import java.math.BigDecimal;
@@ -11,7 +12,9 @@ public record MembershipPackageResponse(
         BigDecimal price,
         Integer durationDays,
         Integer sessionLimit,
-        Boolean isActive
+        Boolean isActive,
+        PackageType packageType,
+        Integer sessionDurationMinutes
 ) {
     public static MembershipPackageResponse from(MembershipPackage membershipPackage) {
         return new MembershipPackageResponse(
@@ -21,7 +24,9 @@ public record MembershipPackageResponse(
                 membershipPackage.getPrice(),
                 membershipPackage.getDurationDays(),
                 membershipPackage.getSessionLimit(),
-                membershipPackage.getIsActive()
+                membershipPackage.getIsActive(),
+                membershipPackage.getPackageType(),
+                membershipPackage.getSessionDurationMinutes()
         );
     }
 }

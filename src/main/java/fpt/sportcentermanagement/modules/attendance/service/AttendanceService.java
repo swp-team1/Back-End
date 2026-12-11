@@ -51,14 +51,30 @@ public class AttendanceService {
     public AttendanceResponse checkIn(Long staffId, UserRole staffRole, CheckInRequest request) {
         ClassSession session = sessionRepository.findByIdForUpdate(request.classSessionId())
                 .orElseThrow(() -> new ResourceNotFoundException("Class session", request.classSessionId()));
+        return markAttendanceLocked(staffId, staffRole, session, request.memberId(), AttendanceStatus.PRESENT);
+    }
+
+    @Transactional
+    public AttendanceResponse markAttendance(
+            Long staffId, UserRole staffRole, Long sessionId, Long memberId, AttendanceStatus status) {
+        if (status == null) {
+            throw new BusinessException(HttpStatus.BAD_REQUEST, "Attendance status is required");
+        }
+        ClassSession session = sessionRepository.findByIdForUpdate(sessionId)
+                .orElseThrow(() -> new ResourceNotFoundException("Class session", sessionId));
+        return markAttendanceLocked(staffId, staffRole, session, memberId, status);
+    }
+
+    private AttendanceResponse markAttendanceLocked(
+            Long staffId, UserRole staffRole, ClassSession session, Long memberId, AttendanceStatus status) {
         ensureStaffCanManageSession(staffId, staffRole, session);
         if (session.getStatus() != ClassSessionStatus.SCHEDULED
                 || !session.getSessionDate().equals(LocalDate.now(centerZone))) {
             throw new BusinessException(HttpStatus.CONFLICT, "Check-in is only available on a scheduled session date");
         }
-        var member = userRepository.findByIdAndDeletedAtIsNull(request.memberId())
+        var member = userRepository.findByIdAndDeletedAtIsNull(memberId)
                 .filter(user -> user.getRole() == UserRole.MEMBER)
-                .orElseThrow(() -> new ResourceNotFoundException("Member", request.memberId()));
+                .orElseThrow(() -> new ResourceNotFoundException("Member", memberId));
         if (!bookingRepository.hasActiveBooking(
                 session.getId(),
                 member.getId(),
@@ -75,7 +91,7 @@ public class AttendanceService {
         attendance.setMember(member);
         attendance.setMarkedBy(userRepository.findByIdAndDeletedAtIsNull(staffId)
                 .orElseThrow(() -> new ResourceNotFoundException("User", staffId)));
-        attendance.setAttendanceStatus(AttendanceStatus.PRESENT);
+        attendance.setAttendanceStatus(status);
         attendance.setCheckedAt(Instant.now());
         return AttendanceResponse.from(attendanceRepository.save(attendance));
     }

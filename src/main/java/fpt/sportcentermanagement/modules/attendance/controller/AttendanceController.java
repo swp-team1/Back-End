@@ -1,6 +1,7 @@
 package fpt.sportcentermanagement.modules.attendance.controller;
 
 import fpt.sportcentermanagement.common.response.ApiResponse;
+import fpt.sportcentermanagement.modules.attendance.dto.AttendanceMarkRequest;
 import fpt.sportcentermanagement.modules.attendance.dto.AttendanceResponse;
 import fpt.sportcentermanagement.modules.attendance.dto.CheckInRequest;
 import fpt.sportcentermanagement.modules.attendance.service.AttendanceService;
@@ -14,6 +15,7 @@ import org.springframework.security.core.annotation.AuthenticationPrincipal;
 import org.springframework.web.bind.annotation.GetMapping;
 import org.springframework.web.bind.annotation.PathVariable;
 import org.springframework.web.bind.annotation.PostMapping;
+import org.springframework.web.bind.annotation.PutMapping;
 import org.springframework.web.bind.annotation.RequestBody;
 import org.springframework.web.bind.annotation.RequestMapping;
 import org.springframework.web.bind.annotation.RestController;
@@ -39,6 +41,20 @@ public class AttendanceController {
         return ResponseEntity.status(HttpStatus.CREATED).body(ApiResponse.created(
                 "Attendance recorded",
                 attendanceService.checkIn(principal.getId(), principal.getRole(), request)
+        ));
+    }
+
+    @PutMapping("/sessions/{sessionId}/members/{memberId}")
+    @PreAuthorize("hasAnyRole('MANAGER', 'RECEPTIONIST', 'COACH')")
+    public ResponseEntity<ApiResponse<AttendanceResponse>> markAttendance(
+            @AuthenticationPrincipal UserPrincipal principal,
+            @PathVariable Long sessionId,
+            @PathVariable Long memberId,
+            @Valid @RequestBody AttendanceMarkRequest request) {
+        return ResponseEntity.ok(ApiResponse.success(
+                "Attendance recorded",
+                attendanceService.markAttendance(
+                        principal.getId(), principal.getRole(), sessionId, memberId, request.status())
         ));
     }
 

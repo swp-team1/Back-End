@@ -17,6 +17,18 @@ public interface EmailOtpTokenRepository extends JpaRepository<EmailOtpToken, Lo
             OtpPurpose purpose
     );
 
+    boolean existsByEmailIgnoreCaseAndPurposeAndCreatedAtGreaterThanEqual(
+            String email,
+            OtpPurpose purpose,
+            Instant createdAt
+    );
+
+    long countByEmailIgnoreCaseAndPurposeAndCreatedAtGreaterThanEqual(
+            String email,
+            OtpPurpose purpose,
+            Instant createdAt
+    );
+
     @Modifying
     @Query("UPDATE EmailOtpToken t SET t.usedAt = :usedAt "
             + "WHERE LOWER(t.email) = LOWER(:email) AND t.purpose = :purpose AND t.usedAt IS NULL")

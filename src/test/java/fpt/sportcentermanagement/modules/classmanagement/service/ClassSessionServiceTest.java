@@ -92,10 +92,16 @@ class ClassSessionServiceTest {
         room.setName("Studio");
         room.setCapacity(10);
         room.setIsActive(true);
+        org.mockito.Mockito.lenient()
+                .when(roomRepository.findByIdForUpdateAndDeletedAtIsNull(11L))
+                .thenReturn(Optional.of(room));
 
         User coach = new User();
         coach.setId(12L);
         coach.setRole(UserRole.COACH);
+        org.mockito.Mockito.lenient()
+                .when(userRepository.findByIdForUpdateAndDeletedAtIsNull(12L))
+                .thenReturn(Optional.of(coach));
 
         session = new ClassSession();
         session.setId(SESSION_ID);

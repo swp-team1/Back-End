@@ -97,4 +97,26 @@ public interface ClassBookingRepository extends JpaRepository<ClassBooking, Long
     );
 
     long countByClassSessionIdAndStatusAndDeletedAtIsNull(Long classSessionId, BookingStatus status);
+
+    @Query("""
+            select count(b) > 0 from ClassBooking b
+            where b.member.id = :memberId
+              and b.status = :status
+              and b.deletedAt is null
+              and b.classSession.deletedAt is null
+              and b.classSession.status <> :cancelledSession
+              and b.classSession.sessionDate = :date
+              and b.classSession.startTime < :endTime
+              and b.classSession.endTime > :startTime
+              and (:excludeSessionId is null or b.classSession.id <> :excludeSessionId)
+            """)
+    boolean existsMemberSessionOverlap(
+            @Param("memberId") Long memberId,
+            @Param("date") java.time.LocalDate date,
+            @Param("startTime") java.time.LocalTime startTime,
+            @Param("endTime") java.time.LocalTime endTime,
+            @Param("status") BookingStatus status,
+            @Param("cancelledSession") fpt.sportcentermanagement.common.enums.ClassSessionStatus cancelledSession,
+            @Param("excludeSessionId") Long excludeSessionId
+    );
 }
