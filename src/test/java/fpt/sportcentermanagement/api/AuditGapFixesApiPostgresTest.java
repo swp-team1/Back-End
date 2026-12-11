@@ -193,7 +193,7 @@ class AuditGapFixesApiPostgresTest extends PostgresApiTestSupport {
         assertThat(phoneSearch.size()).isEqualTo(1);
         assertThat(phoneSearch.get(0).path("id").asLong()).isEqualTo(memberId);
 
-        // 2. Staff creates subscription for memberId, cancels a pending online payment, then pays offline
+        // 2. Staff creates subscription for memberId and settles it offline.
         var pkg = createPackage();
         JsonNode pendingSub = exchange(
                 HttpMethod.POST, "/api/v1/subscriptions/members/" + memberId, receptionistToken,
@@ -206,17 +206,6 @@ class AuditGapFixesApiPostgresTest extends PostgresApiTestSupport {
                 HttpMethod.GET, "/api/v1/subscriptions/members/" + memberId, receptionistToken, null, 200
         ).path("data");
         assertThat(staffSubs.size()).isEqualTo(1);
-
-        JsonNode vnpayPending = exchange(
-                HttpMethod.POST, "/api/v1/payments/vnpay/checkout", memberToken,
-                Map.of("subscriptionId", subId, "idempotencyKey", "cancel-test-" + UUID.randomUUID()),
-                201
-        ).path("data");
-        JsonNode cancelledPay = exchange(
-                HttpMethod.POST, "/api/v1/payments/" + vnpayPending.path("id").asLong() + "/cancel",
-                memberToken, Map.of("reason", "Changed to cash"), 200
-        ).path("data");
-        assertThat(cancelledPay.path("status").asText()).isEqualTo("FAILED");
 
         JsonNode paidOffline = exchange(
                 HttpMethod.POST, "/api/v1/payments/offline", receptionistToken,

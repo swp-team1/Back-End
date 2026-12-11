@@ -123,7 +123,7 @@ class VnpayPaymentApiPostgresTest extends PostgresApiTestSupport {
     }
 
     @Test
-    void rejectsDoublePaymentAcrossChannelsAndIgnoresLateIpnAfterCancelAndOfflinePayment() throws Exception {
+    void rejectsDoublePaymentAcrossChannelsAndReconcilesLateIpnAfterGatewayFailureAndOfflinePayment() throws Exception {
         User member = createUser(UserRole.MEMBER, uniqueEmail("vnpay-late-member"));
         User receptionist = createUser(UserRole.RECEPTIONIST, uniqueEmail("vnpay-late-recep"));
         String memberToken = login(member.getEmail(), PASSWORD);
@@ -162,15 +162,32 @@ class VnpayPaymentApiPostgresTest extends PostgresApiTestSupport {
                 409
         );
 
-        // 3. Cancel VNPAY pending payment, then pay offline with CASH
+        // VNPAY cannot be cancelled locally; wait for its signed failure callback before cash payment.
         exchange(
                 HttpMethod.POST,
                 "/api/v1/payments/" + vnpayPaymentId + "/cancel",
                 memberToken,
                 Map.of("reason", "Paying at counter"),
+                409
+        );
+        JsonNode failedIpn = exchange(
+                HttpMethod.GET,
+                "/api/v1/payments/vnpay/ipn?" + signedIpnQuery(txRef, "24", "02"),
+                null,
+                null,
                 200
         );
+        assertThat(failedIpn.path("RspCode").asText()).isEqualTo("00");
+        JsonNode failedDetail = exchange(
+                HttpMethod.GET,
+                "/api/v1/payments/" + vnpayPaymentId,
+                memberToken,
+                null,
+                200
+        ).path("data");
+        assertThat(failedDetail.path("status").asText()).isEqualTo("FAILED");
 
+        // A failed gateway payment releases the subscription for offline settlement.
         JsonNode cashPayment = exchange(
                 HttpMethod.POST,
                 "/api/v1/payments/offline",
@@ -186,7 +203,7 @@ class VnpayPaymentApiPostgresTest extends PostgresApiTestSupport {
         assertThat(cashPayment.path("status").asText()).isEqualTo("PAID");
         assertThat(cashPayment.path("provider").isNull()).isTrue();
 
-        // 4. Late VNPAY IPN arrives AFTER cancellation & offline payment -> must NOT overwrite FAILED or issue 2nd invoice
+        // A late success callback after cash settlement must be reconciled, never marked PAID or invoiced twice.
         String signedLateQuery = signedIpnQuery(txRef);
         JsonNode lateIpn = exchange(
                 HttpMethod.GET,
@@ -204,19 +221,23 @@ class VnpayPaymentApiPostgresTest extends PostgresApiTestSupport {
                 null,
                 200
         ).path("data");
-        assertThat(cancelledDetail.path("status").asText()).isEqualTo("FAILED");
+        assertThat(cancelledDetail.path("status").asText()).isEqualTo("RECONCILIATION_REQUIRED");
         assertThat(cancelledDetail.path("failureReason").asText()).contains("Late VNPAY confirmation");
         assertThat(invoiceRepository.findByPaymentId(vnpayPaymentId)).isEmpty();
         assertThat(invoiceRepository.findByPaymentId(cashPaymentId)).isPresent();
     }
 
     private String signedIpnQuery(String txRef) {
+        return signedIpnQuery(txRef, "00", "00");
+    }
+
+    private String signedIpnQuery(String txRef, String responseCode, String transactionStatus) {
         TreeMap<String, String> params = new TreeMap<>();
         params.put("vnp_TmnCode", vnpayProperties.tmnCode());
         params.put("vnp_TxnRef", txRef);
         params.put("vnp_Amount", "12000000");
-        params.put("vnp_ResponseCode", "00");
-        params.put("vnp_TransactionStatus", "00");
+        params.put("vnp_ResponseCode", responseCode);
+        params.put("vnp_TransactionStatus", transactionStatus);
         params.put("vnp_TransactionNo", "14499887");
         String query = buildQuery(params);
         String hash = vnpayService.hmacSha512(vnpayProperties.hashSecret(), query);
