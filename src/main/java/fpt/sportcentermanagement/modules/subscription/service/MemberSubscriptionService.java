@@ -223,8 +223,8 @@ public class MemberSubscriptionService {
         PackageType packageType = membershipPackage.getPackageType() != null
                 ? membershipPackage.getPackageType()
                 : PackageType.GROUP_CLASS;
-        if (subscriptionRepository.existsByMemberIdAndStatusAndPackageTypeAtPurchase(
-                member.getId(), SubscriptionStatus.PENDING_PAYMENT, packageType)) {
+        if (subscriptionRepository.existsByMemberIdAndStatus(
+                member.getId(), SubscriptionStatus.PENDING_PAYMENT)) {
             throw new BusinessException(
                     HttpStatus.CONFLICT,
                     "A subscription is already awaiting payment"

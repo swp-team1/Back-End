@@ -9,13 +9,10 @@ import fpt.sportcentermanagement.modules.payment.dto.CreateOnlineCheckoutRequest
 import fpt.sportcentermanagement.modules.payment.dto.PaymentResponse;
 import fpt.sportcentermanagement.modules.payment.dto.PayosWebhookRequest;
 import fpt.sportcentermanagement.modules.payment.dto.RecordOfflinePaymentRequest;
-import fpt.sportcentermanagement.modules.payment.dto.VnpayIpnResponse;
 import fpt.sportcentermanagement.modules.payment.service.PaymentService;
-import fpt.sportcentermanagement.modules.payment.service.VnpayPaymentService;
 import fpt.sportcentermanagement.security.UserPrincipal;
 import io.swagger.v3.oas.annotations.Operation;
 import io.swagger.v3.oas.annotations.tags.Tag;
-import jakarta.servlet.http.HttpServletRequest;
 import jakarta.validation.Valid;
 import org.springframework.data.domain.Pageable;
 import org.springframework.data.domain.Sort;
@@ -40,15 +37,13 @@ import java.util.Map;
 
 @RestController
 @RequestMapping("/api/v1/payments")
-@Tag(name = "Payments", description = "Offline, PayOS, VNPAY Sandbox, center listing, cancellation, and export")
+@Tag(name = "Payments", description = "Cash, bank transfer, PayOS, payment history, and export")
 public class PaymentController {
 
     private final PaymentService paymentService;
-    private final VnpayPaymentService vnpayPaymentService;
 
-    public PaymentController(PaymentService paymentService, VnpayPaymentService vnpayPaymentService) {
+    public PaymentController(PaymentService paymentService) {
         this.paymentService = paymentService;
-        this.vnpayPaymentService = vnpayPaymentService;
     }
 
     @GetMapping
@@ -122,34 +117,6 @@ public class PaymentController {
         return ResponseEntity.ok(Map.of("code", "00", "desc", "success"));
     }
 
-    @PostMapping("/vnpay/checkout")
-    @PreAuthorize("hasRole('MEMBER')")
-    @Operation(summary = "Create or replay an idempotent VNPAY Sandbox checkout URL")
-    public ResponseEntity<ApiResponse<PaymentResponse>> createVnpayCheckout(
-            @AuthenticationPrincipal UserPrincipal principal,
-            @Valid @RequestBody CreateOnlineCheckoutRequest request,
-            HttpServletRequest httpRequest) {
-        String clientIp = extractClientIp(httpRequest);
-        PaymentResponse payment = vnpayPaymentService.createCheckout(principal.getId(), request, clientIp);
-        return ResponseEntity.status(HttpStatus.CREATED)
-                .body(ApiResponse.created("VNPAY checkout created successfully", payment));
-    }
-
-    @GetMapping("/vnpay/ipn")
-    @Operation(summary = "VNPAY Server-to-Server IPN callback")
-    public ResponseEntity<VnpayIpnResponse> vnpayIpn(@RequestParam Map<String, String> params) {
-        return ResponseEntity.ok(vnpayPaymentService.processIpn(params));
-    }
-
-    @GetMapping("/vnpay/return")
-    @Operation(summary = "VNPAY browser return callback")
-    public ResponseEntity<ApiResponse<PaymentResponse>> vnpayReturn(@RequestParam Map<String, String> params) {
-        return ResponseEntity.ok(ApiResponse.success(
-                "VNPAY callback processed",
-                vnpayPaymentService.processReturn(params)
-        ));
-    }
-
     @PostMapping("/{paymentId}/cancel")
     @PreAuthorize("hasAnyRole('MEMBER', 'MANAGER', 'RECEPTIONIST')")
     @Operation(summary = "Cancel a PENDING payment")
@@ -197,11 +164,4 @@ public class PaymentController {
         ));
     }
 
-    private String extractClientIp(HttpServletRequest request) {
-        String forwarded = request.getHeader("X-Forwarded-For");
-        if (forwarded != null && !forwarded.isBlank()) {
-            return forwarded.split(",")[0].trim();
-        }
-        return request.getRemoteAddr();
-    }
 }

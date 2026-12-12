@@ -49,6 +49,7 @@ public class InvoiceService {
                     Invoice invoice = new Invoice();
                     invoice.setPayment(payment);
                     invoice.setInvoiceNumber("INV-" + String.format("%012d", payment.getId()));
+                    invoice.setMembershipPackageName(payment.getSubscription().getMembershipPackage().getName());
                     invoice.setTotalAmount(payment.getAmount());
                     invoice.setIssuedAt(Instant.now());
                     return InvoiceResponse.from(invoiceRepository.save(invoice));

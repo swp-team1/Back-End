@@ -219,7 +219,7 @@ class EntityMappingPostgresTest {
         payment.setAmount(new BigDecimal("1499000.50"));
         payment.setMethod(PaymentMethod.BANK_TRANSFER);
         payment.setStatus(PaymentStatus.PAID);
-        payment.setTransactionReference("VNPAY-TX-1001");
+        payment.setTransactionReference("legacy-online-tx-1001");
         payment.setIdempotencyKey("IDEM-1001");
         payment.setCreatedBy(member);
         payment.setReceivedBy(receptionist);
@@ -229,6 +229,7 @@ class EntityMappingPostgresTest {
         Invoice invoice = new Invoice();
         invoice.setPayment(payment);
         invoice.setInvoiceNumber("INV-2026-0001");
+        invoice.setMembershipPackageName(pkg.getName());
         invoice.setTotalAmount(new BigDecimal("1499000.50"));
         invoice.setIssuedAt(Instant.now());
         invoice = invoiceRepository.save(invoice);

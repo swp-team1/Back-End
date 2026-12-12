@@ -56,11 +56,6 @@ public class SecurityConfig {
             "/api/v1/payments/payos/webhook"
     };
 
-    private static final String[] VNPAY_CALLBACK_PATHS = {
-            "/api/v1/payments/vnpay/ipn",
-            "/api/v1/payments/vnpay/return"
-    };
-
     private static final String[] SWAGGER_DEV_PATHS = {
             "/swagger-ui.html",
             "/swagger-ui/**",
@@ -105,7 +100,6 @@ public class SecurityConfig {
                     auth.requestMatchers(AUTH_PUBLIC_PATHS).permitAll();
                     auth.requestMatchers(HttpMethod.GET, "/api/v1/membership-packages").permitAll();
                     auth.requestMatchers(HttpMethod.POST, PAYMENT_WEBHOOK_PATHS).permitAll();
-                    auth.requestMatchers(HttpMethod.GET, VNPAY_CALLBACK_PATHS).permitAll();
                     auth.requestMatchers(ACTUATOR_PUBLIC_PATHS).permitAll();
                     if (isDevProfile) {
                         auth.requestMatchers(SWAGGER_DEV_PATHS).permitAll();

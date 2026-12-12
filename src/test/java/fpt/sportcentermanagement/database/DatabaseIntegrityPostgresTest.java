@@ -195,6 +195,7 @@ class DatabaseIntegrityPostgresTest {
         Invoice first = new Invoice();
         first.setPayment(payment);
         first.setInvoiceNumber("INV-001");
+        first.setMembershipPackageName("Legacy package");
         first.setTotalAmount(new BigDecimal("100.00"));
         first.setIssuedAt(Instant.now());
         invoiceRepository.saveAndFlush(first);
@@ -203,6 +204,7 @@ class DatabaseIntegrityPostgresTest {
             Invoice duplicate = new Invoice();
             duplicate.setPayment(payment);
             duplicate.setInvoiceNumber("INV-002");
+            duplicate.setMembershipPackageName("Legacy package");
             duplicate.setTotalAmount(new BigDecimal("100.00"));
             duplicate.setIssuedAt(Instant.now());
             invoiceRepository.saveAndFlush(duplicate);

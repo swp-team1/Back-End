@@ -34,6 +34,23 @@ public interface MemberSubscriptionRepository extends JpaRepository<MemberSubscr
             PackageType packageType
     );
 
+    @Lock(LockModeType.PESSIMISTIC_WRITE)
+    @Query("""
+            select subscription from MemberSubscription subscription
+            where subscription.member.id = :memberId
+              and subscription.status = :status
+              and subscription.packageTypeAtPurchase = fpt.sportcentermanagement.common.enums.PackageType.GROUP_CLASS
+              and subscription.startDate <= :date
+              and subscription.endDate >= :date
+              and (subscription.remainingSessions is null or subscription.remainingSessions > 0)
+            order by subscription.endDate asc, subscription.id asc
+            """)
+    List<MemberSubscription> findValidGroupSubscriptionsForBooking(
+            @Param("memberId") Long memberId,
+            @Param("status") SubscriptionStatus status,
+            @Param("date") LocalDate date
+    );
+
     @Query("""
             select subscription.id from MemberSubscription subscription
             where subscription.status = :status

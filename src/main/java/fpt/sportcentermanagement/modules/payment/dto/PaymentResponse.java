@@ -69,15 +69,9 @@ public record PaymentResponse(
         if (payment.getMethod() != PaymentMethod.ONLINE) {
             return null;
         }
-        String txRef = payment.getTransactionReference();
         String url = payment.getCheckoutUrl();
-        if (txRef != null && txRef.toUpperCase(Locale.ROOT).startsWith("VNP")) {
-            return PaymentProvider.VNPAY;
-        }
-        if (url != null && url.toLowerCase(Locale.ROOT).contains("vnp")) {
-            return PaymentProvider.VNPAY;
-        }
-        if (url != null || txRef != null) {
+        if (url != null && (url.startsWith("https://pay.payos.vn/")
+                || url.matches("http://(?:localhost|127\\.0\\.0\\.1):\\d+/payos-checkout/.*"))) {
             return PaymentProvider.PAYOS;
         }
         return null;

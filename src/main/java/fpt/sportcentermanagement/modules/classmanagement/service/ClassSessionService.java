@@ -11,6 +11,7 @@ import fpt.sportcentermanagement.common.exception.BusinessException;
 import fpt.sportcentermanagement.common.exception.ResourceNotFoundException;
 import fpt.sportcentermanagement.modules.booking.entity.ClassBooking;
 import fpt.sportcentermanagement.modules.booking.repository.ClassBookingRepository;
+import fpt.sportcentermanagement.modules.attendance.repository.AttendanceRecordRepository;
 import fpt.sportcentermanagement.modules.classmanagement.dto.ClassSessionRequest;
 import fpt.sportcentermanagement.modules.classmanagement.dto.ClassSessionResponse;
 import fpt.sportcentermanagement.modules.classmanagement.entity.ClassSession;
@@ -63,6 +64,9 @@ public class ClassSessionService {
     private final NotificationService notificationService;
     private final PtBookingRepository ptBookingRepository;
     private final ZoneId centerZone;
+
+    @Autowired(required = false)
+    private AttendanceRecordRepository attendanceRepository;
 
     public ClassSessionService(
             ClassSessionRepository sessionRepository,
@@ -342,6 +346,26 @@ public class ClassSessionService {
                 || !Objects.equals(session.getStartTime(), request.startTime())
                 || !Objects.equals(session.getEndTime(), request.endTime())
                 || !Objects.equals(session.getRoom().getId(), room.getId());
+
+        if (scheduleChanged && attendanceRepository != null && attendanceRepository.existsByClassSessionId(id)) {
+            throw new BusinessException(
+                    HttpStatus.CONFLICT,
+                    "A class session with recorded attendance cannot be rescheduled"
+            );
+        }
+        if (scheduleChanged && nextStatus == ClassSessionStatus.SCHEDULED) {
+            for (ClassBooking booking : confirmedBookings) {
+                MemberSubscription subscription = booking.getSubscription();
+                if (subscription != null
+                        && (request.sessionDate().isBefore(subscription.getStartDate())
+                        || request.sessionDate().isAfter(subscription.getEndDate()))) {
+                    throw new BusinessException(
+                            HttpStatus.CONFLICT,
+                            "The new session date is outside a confirmed member's subscription period"
+                    );
+                }
+            }
+        }
 
         session.setSportClass(sportClass);
         session.setCoach(coach);

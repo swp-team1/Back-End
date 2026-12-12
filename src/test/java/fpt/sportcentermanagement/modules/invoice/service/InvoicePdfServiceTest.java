@@ -54,14 +54,15 @@ class InvoicePdfServiceTest {
         payment.setId(99L);
         payment.setSubscription(sub);
         payment.setMethod(PaymentMethod.ONLINE);
-        payment.setProvider(PaymentProvider.VNPAY);
+        payment.setProvider(PaymentProvider.PAYOS);
         payment.setStatus(PaymentStatus.PAID);
-        payment.setTransactionReference("VNP999");
+        payment.setTransactionReference("payos-link-99");
         payment.setPaidAt(Instant.parse("2026-12-09T10:00:00Z"));
         payment.setAmount(new BigDecimal("500000.00"));
 
         Invoice invoice = new Invoice();
         invoice.setInvoiceNumber("INV-000000000099");
+        invoice.setMembershipPackageName(pkg.getName());
         invoice.setIssuedAt(Instant.parse("2026-12-09T10:00:01Z"));
         invoice.setTotalAmount(new BigDecimal("500000.00"));
         invoice.setPayment(payment);
@@ -73,9 +74,8 @@ class InvoicePdfServiceTest {
             String text = new PdfTextExtractor(reader).getTextFromPage(1);
             assertThat(text).contains("Nguyễn Thị Ánh Tuyết");
             assertThat(text).contains("Gói Tập Thể Hình Đặc Biệt Ưu Đãi");
-            assertThat(text).contains("VNPAY");
             assertThat(text).contains("Sessions Included").contains("5");
-            assertThat(text).contains("Payment Confirmed By").contains("VNPAY (online gateway)");
+            assertThat(text).contains("Payment Confirmed By").contains("PAYOS (online gateway)");
         }
     }
 }

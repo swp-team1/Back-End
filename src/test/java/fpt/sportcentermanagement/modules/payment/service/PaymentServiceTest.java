@@ -85,11 +85,12 @@ class PaymentServiceTest {
     }
 
     @Test
-    void expirePendingPaymentsSyncsPayosAndSkipsVnpayGatewayCall() {
+    void expirePendingPaymentsSkipsUnknownOnlineGateway() {
         User member = user(10L);
         MemberSubscription subscription = subscription(20L, member);
         Payment expiredPayos = payment(201L, subscription, PaymentMethod.ONLINE, PaymentProvider.PAYOS, "payos-link-201");
-        Payment expiredVnpay = payment(202L, subscription, PaymentMethod.ONLINE, PaymentProvider.VNPAY, "VNP202");
+        Payment expiredUnknown = payment(202L, subscription, PaymentMethod.ONLINE, null, "legacy-link-202");
+        expiredUnknown.setCheckoutUrl("https://gateway.example/checkout");
 
         when(paymentRepository.findExpiredPendingIds(eq(PaymentStatus.PENDING), any(), any()))
                 .thenReturn(List.of(201L, 202L));
@@ -97,7 +98,7 @@ class PaymentServiceTest {
         when(paymentRepository.findSubscriptionIdById(202L)).thenReturn(Optional.of(20L));
         when(subscriptionRepository.findByIdForUpdate(20L)).thenReturn(Optional.of(subscription));
         when(paymentRepository.findByIdForUpdate(201L)).thenReturn(Optional.of(expiredPayos));
-        when(paymentRepository.findByIdForUpdate(202L)).thenReturn(Optional.of(expiredVnpay));
+        when(paymentRepository.findByIdForUpdate(202L)).thenReturn(Optional.of(expiredUnknown));
         when(payosGateway.cancelPayment(201L, "Payment expired")).thenReturn(PayosGateway.CancelOutcome.CANCELLED);
         when(paymentRepository.save(any(Payment.class))).thenAnswer(inv -> inv.getArgument(0));
 
@@ -106,17 +107,17 @@ class PaymentServiceTest {
         assertThat(expired).isEqualTo(2);
         verify(payosGateway).cancelPayment(201L, "Payment expired");
         verify(payosGateway, never()).cancelPayment(eq(202L), any());
-        assertThat(expiredVnpay.getStatus()).isEqualTo(PaymentStatus.RECONCILIATION_REQUIRED);
-        verify(notificationService).create(
-                eq(10L),
-                eq(NotificationType.PAYMENT_FAILED),
-                eq("Payment expired"),
-                any()
-        );
+        assertThat(expiredUnknown.getStatus()).isEqualTo(PaymentStatus.RECONCILIATION_REQUIRED);
         verify(notificationService).createForRole(
                 eq(UserRole.MANAGER),
                 eq(NotificationType.PAYMENT_RECONCILIATION_REQUIRED),
                 any(),
+                any()
+        );
+        verify(notificationService).create(
+                eq(10L),
+                eq(NotificationType.PAYMENT_FAILED),
+                eq("Payment expired"),
                 any()
         );
     }
@@ -139,18 +140,17 @@ class PaymentServiceTest {
     }
 
     @Test
-    void vnpayPaymentCannotBeCancelledLocally() {
+    void unknownOnlinePaymentCannotBeCancelledWithoutGatewayConfirmation() {
         MemberSubscription subscription = subscription(20L, user(10L));
-        Payment payment = payment(204L, subscription, PaymentMethod.ONLINE, PaymentProvider.VNPAY, "VNP204");
+        Payment payment = payment(204L, subscription, PaymentMethod.ONLINE, null, "legacy-link-204");
+        payment.setCheckoutUrl("https://gateway.example/checkout");
         when(paymentRepository.findSubscriptionIdById(204L)).thenReturn(Optional.of(20L));
         when(subscriptionRepository.findByIdForUpdate(20L)).thenReturn(Optional.of(subscription));
         when(paymentRepository.findByIdForUpdate(204L)).thenReturn(Optional.of(payment));
 
-        org.assertj.core.api.Assertions.assertThatThrownBy(
-                () -> paymentService.cancelPendingPayment(10L, UserRole.MEMBER, 204L, null)
-        ).isInstanceOf(BusinessException.class)
-                .hasMessageContaining("cannot be cancelled locally");
-        assertThat(payment.getStatus()).isEqualTo(PaymentStatus.PENDING);
+        var unresolved = paymentService.cancelPendingPayment(10L, UserRole.MEMBER, 204L, null);
+        assertThat(unresolved.status()).isEqualTo(PaymentStatus.RECONCILIATION_REQUIRED);
+        assertThat(unresolved.canPayOffline()).isFalse();
         verify(payosGateway, never()).cancelPayment(eq(204L), any());
     }
 

@@ -34,6 +34,7 @@ import java.time.LocalDate;
 import java.time.LocalDateTime;
 import java.time.LocalTime;
 import java.time.ZoneId;
+import java.util.List;
 import java.util.Optional;
 
 import static org.assertj.core.api.Assertions.assertThat;
@@ -108,12 +109,15 @@ class BookingServiceTest {
         subscription.setId(SUBSCRIPTION_ID);
         subscription.setMember(member);
         subscription.setStatus(SubscriptionStatus.ACTIVE);
+        subscription.setPackageTypeAtPurchase(PackageType.GROUP_CLASS);
         subscription.setStartDate(LocalDate.now());
         subscription.setEndDate(LocalDate.now().plusDays(30));
         subscription.setRemainingSessions(2);
 
         when(classSessionRepository.findByIdForUpdate(SESSION_ID)).thenReturn(Optional.of(session));
-        when(subscriptionRepository.findByIdForUpdate(SUBSCRIPTION_ID)).thenReturn(Optional.of(subscription));
+        lenient().when(subscriptionRepository.findValidGroupSubscriptionsForBooking(
+                MEMBER_ID, SubscriptionStatus.ACTIVE, session.getSessionDate()
+        )).thenReturn(List.of(subscription));
     }
 
     @Test
@@ -193,7 +197,9 @@ class BookingServiceTest {
         InOrder locks = inOrder(userRepository, classSessionRepository, subscriptionRepository);
         locks.verify(userRepository).findByIdForUpdateAndDeletedAtIsNull(MEMBER_ID);
         locks.verify(classSessionRepository).findByIdForUpdate(SESSION_ID);
-        locks.verify(subscriptionRepository).findByIdForUpdate(SUBSCRIPTION_ID);
+        locks.verify(subscriptionRepository).findValidGroupSubscriptionsForBooking(
+                MEMBER_ID, SubscriptionStatus.ACTIVE, session.getSessionDate()
+        );
         assertThat(subscription.getRemainingSessions()).isEqualTo(2);
         verify(bookingRepository, never()).save(any(ClassBooking.class));
     }
@@ -237,15 +243,18 @@ class BookingServiceTest {
     }
 
     @Test
-    void rejectsSubscriptionOwnedByAnotherMember() {
-        User anotherMember = new User();
-        anotherMember.setId(99L);
-        subscription.setMember(anotherMember);
+    void rejectsBookingWhenMemberHasNoValidGroupSubscription() {
+        when(subscriptionRepository.findValidGroupSubscriptionsForBooking(
+                MEMBER_ID, SubscriptionStatus.ACTIVE, session.getSessionDate()
+        )).thenReturn(List.of());
 
         assertThatThrownBy(() -> bookingService.createBooking(
                 MEMBER_ID,
                 new CreateBookingRequest(SESSION_ID, SUBSCRIPTION_ID)
-        )).isInstanceOf(ResourceNotFoundException.class);
+        )).isInstanceOfSatisfying(BusinessException.class, ex -> {
+            assertThat(ex.getStatus()).isEqualTo(HttpStatus.CONFLICT);
+            assertThat(ex.getMessage()).contains("No active group-class subscription");
+        });
 
         assertThat(subscription.getRemainingSessions()).isEqualTo(2);
         verify(bookingRepository, never()).save(any(ClassBooking.class));
@@ -332,6 +341,8 @@ class BookingServiceTest {
 
         when(bookingRepository.findById(77L)).thenReturn(Optional.of(booking));
         when(bookingRepository.findByIdForUpdate(77L)).thenReturn(Optional.of(booking));
+        when(bookingRepository.cancelIfConfirmed(77L)).thenReturn(1);
+        when(subscriptionRepository.findByIdForUpdate(SUBSCRIPTION_ID)).thenReturn(Optional.of(subscription));
         when(bookingRepository.save(any(ClassBooking.class))).thenAnswer(inv -> inv.getArgument(0));
 
         assertThatThrownBy(() -> bookingService.cancelBooking(MEMBER_ID, 77L, "Too late"))

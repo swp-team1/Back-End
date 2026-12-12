@@ -138,12 +138,14 @@ public class BookingService {
         }
         ClassSession session = classSessionRepository.findByIdForUpdate(classSessionId)
                 .orElseThrow(() -> new ResourceNotFoundException("Class session", classSessionId));
-        MemberSubscription subscription = subscriptionRepository.findByIdForUpdate(subscriptionId)
-                .orElseThrow(() -> new ResourceNotFoundException("Subscription", subscriptionId));
-
-        if (!Objects.equals(subscription.getMember().getId(), memberId)) {
-            throw new ResourceNotFoundException("Subscription", subscriptionId);
-        }
+        MemberSubscription subscription = subscriptionRepository.findValidGroupSubscriptionsForBooking(
+                        memberId, SubscriptionStatus.ACTIVE, session.getSessionDate())
+                .stream()
+                .findFirst()
+                .orElseThrow(() -> new BusinessException(
+                        HttpStatus.CONFLICT,
+                        "No active group-class subscription is valid on the class session date"
+                ));
         if (subscription.getStatus() != SubscriptionStatus.ACTIVE) {
             throw new BusinessException(HttpStatus.CONFLICT, "Subscription is not active");
         }
@@ -263,6 +265,10 @@ public class BookingService {
                     HttpStatus.CONFLICT,
                     "Booking cancellation window (" + cancelCutoffHours + "h before session) has passed"
             );
+        }
+
+        if (bookingRepository.cancelIfConfirmed(bookingId) != 1) {
+            throw new BusinessException(HttpStatus.CONFLICT, "Booking is already cancelled");
         }
 
         MemberSubscription subscription = subscriptionRepository.findByIdForUpdate(booking.getSubscription().getId())

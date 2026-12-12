@@ -100,6 +100,7 @@ ALTER TABLE notifications
             'PAYMENT_FAILED',
             'SUPPORT_REQUEST_CREATED',
             'SUPPORT_REQUEST_UPDATED',
+            'PAYMENT_RECONCILIATION_REQUIRED',
             'PT_BOOKING_CONFIRMED',
             'PT_BOOKING_CANCELLED',
             'GENERAL'

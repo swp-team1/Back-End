@@ -13,4 +13,6 @@ public interface AttendanceRecordRepository extends JpaRepository<AttendanceReco
     List<AttendanceRecord> findByMemberIdOrderByCheckedAtDesc(Long memberId);
 
     Optional<AttendanceRecord> findByClassSessionIdAndMemberId(Long classSessionId, Long memberId);
+
+    boolean existsByClassSessionId(Long classSessionId);
 }

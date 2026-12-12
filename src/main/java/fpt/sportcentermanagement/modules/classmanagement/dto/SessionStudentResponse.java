@@ -11,6 +11,7 @@ public record SessionStudentResponse(
         String memberName,
         String memberEmail,
         String memberPhone,
+        String fitnessGoal,
         BookingStatus bookingStatus,
         Instant bookedAt,
         AttendanceStatus attendanceStatus,

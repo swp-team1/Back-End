@@ -36,7 +36,6 @@ import java.time.Duration;
 import java.time.Instant;
 import java.util.ArrayList;
 import java.util.List;
-import java.util.Locale;
 
 @Service
 public class PaymentService {
@@ -184,11 +183,9 @@ public class PaymentService {
             throw new BusinessException(HttpStatus.CONFLICT, "Only pending payments can be cancelled");
         }
         String effectiveReason = reason != null && !reason.isBlank() ? reason.trim() : "Cancelled";
-        if (isVnpayPayment(payment)) {
-            throw new BusinessException(
-                    HttpStatus.CONFLICT,
-                    "VNPAY cannot be cancelled locally; wait for its callback or reconcile with the gateway"
-            );
+        if (payment.getMethod() == PaymentMethod.ONLINE && !isPayosPayment(payment)) {
+            markUnknownGatewayReconciliation(payment);
+            return PaymentResponse.from(payment);
         }
         if (isPayosPayment(payment)) {
             if (payosGateway == null) {
@@ -230,17 +227,8 @@ public class PaymentService {
             if (payment == null || payment.getStatus() != PaymentStatus.PENDING) {
                 continue;
             }
-            if (isVnpayPayment(payment)) {
-                payment.setStatus(PaymentStatus.RECONCILIATION_REQUIRED);
-                payment.setFailureReason("VNPAY payment expired without a confirmed terminal callback");
-                paymentRepository.save(payment);
-                notificationService.createForRole(
-                        UserRole.MANAGER,
-                        NotificationType.PAYMENT_RECONCILIATION_REQUIRED,
-                        "VNPAY payment requires reconciliation",
-                        "VNPAY payment " + payment.getId() + " expired without a confirmed terminal callback. "
-                                + "Verify its status with VNPAY before allowing another payment."
-                );
+            if (payment.getMethod() == PaymentMethod.ONLINE && !isPayosPayment(payment)) {
+                markUnknownGatewayReconciliation(payment);
                 expiredCount++;
                 continue;
             }
@@ -290,33 +278,20 @@ public class PaymentService {
     }
 
     private boolean isPayosPayment(Payment payment) {
-        if (payment.getMethod() != PaymentMethod.ONLINE) {
-            return false;
-        }
-        if (payment.getProvider() != null) {
-            return payment.getProvider() == PaymentProvider.PAYOS;
-        }
-        String txRef = payment.getTransactionReference();
-        if (txRef != null && txRef.toUpperCase(Locale.ROOT).startsWith("VNP")) {
-            return false;
-        }
-        String url = payment.getCheckoutUrl();
-        return url == null || !url.toLowerCase(Locale.ROOT).contains("vnp");
+        return payment.getMethod() == PaymentMethod.ONLINE
+                && payment.getProvider() == PaymentProvider.PAYOS;
     }
 
-    private boolean isVnpayPayment(Payment payment) {
-        if (payment.getMethod() != PaymentMethod.ONLINE) {
-            return false;
-        }
-        if (payment.getProvider() != null) {
-            return payment.getProvider() == PaymentProvider.VNPAY;
-        }
-        String txRef = payment.getTransactionReference();
-        if (txRef != null && txRef.toUpperCase(Locale.ROOT).startsWith("VNP")) {
-            return true;
-        }
-        String url = payment.getCheckoutUrl();
-        return url != null && url.toLowerCase(Locale.ROOT).contains("vnp");
+    private void markUnknownGatewayReconciliation(Payment payment) {
+        payment.setStatus(PaymentStatus.RECONCILIATION_REQUIRED);
+        payment.setFailureReason("Online payment gateway is no longer available; manual reconciliation required");
+        paymentRepository.save(payment);
+        notificationService.createForRole(
+                UserRole.MANAGER,
+                NotificationType.PAYMENT_RECONCILIATION_REQUIRED,
+                "Online payment requires reconciliation",
+                "Payment " + payment.getId() + " has no supported gateway. Verify its settlement before closing it."
+        );
     }
 
     private void markPayosReconciliation(Payment payment, String reason) {

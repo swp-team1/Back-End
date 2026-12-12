@@ -48,6 +48,9 @@ public class Invoice extends BaseCreatedEntity {
     @Column(name = "invoice_number", nullable = false, length = 64)
     private String invoiceNumber;
 
+    @Column(name = "membership_package_name", nullable = false, length = 120)
+    private String membershipPackageName;
+
     @Column(name = "total_amount", nullable = false, precision = 12, scale = 2)
     private BigDecimal totalAmount;
 

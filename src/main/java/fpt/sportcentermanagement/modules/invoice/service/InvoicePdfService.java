@@ -63,7 +63,7 @@ public class InvoicePdfService {
             addRow(table, "Issued At", TS_FMT.format(invoice.getIssuedAt()), labelFont, valueFont);
             addRow(table, "Member Name", member != null ? member.getFullName() : "-", labelFont, valueFont);
             addRow(table, "Member Email", member != null ? member.getEmail() : "-", labelFont, valueFont);
-            addRow(table, "Package", pkg != null ? pkg.getName() : "Membership #" + subscription.getId(), labelFont, valueFont);
+            addRow(table, "Package", invoice.getMembershipPackageName(), labelFont, valueFont);
             addRow(table, "Subscription Period",
                     subscription.getStartDate() + " to " + subscription.getEndDate(), labelFont, valueFont);
             addRow(table, "Payment Method", payment.getMethod().name(), labelFont, valueFont);

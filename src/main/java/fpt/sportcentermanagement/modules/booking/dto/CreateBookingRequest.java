@@ -8,7 +8,6 @@ public record CreateBookingRequest(
         @Positive(message = "Class session id must be positive")
         Long classSessionId,
 
-        @NotNull(message = "Subscription id is required")
         @Positive(message = "Subscription id must be positive")
         Long subscriptionId
 ) {

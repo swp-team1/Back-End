@@ -6,6 +6,7 @@ import jakarta.persistence.LockModeType;
 import org.springframework.data.jpa.repository.EntityGraph;
 import org.springframework.data.jpa.repository.JpaRepository;
 import org.springframework.data.jpa.repository.Lock;
+import org.springframework.data.jpa.repository.Modifying;
 import org.springframework.data.jpa.repository.Query;
 import org.springframework.data.repository.query.Param;
 
@@ -89,6 +90,12 @@ public interface ClassBookingRepository extends JpaRepository<ClassBooking, Long
     @Lock(LockModeType.PESSIMISTIC_WRITE)
     @Query("select b from ClassBooking b where b.id = :id and b.deletedAt is null")
     Optional<ClassBooking> findByIdForUpdate(@Param("id") Long id);
+
+    @Modifying(flushAutomatically = true)
+    @Query("update ClassBooking b set b.status = fpt.sportcentermanagement.common.enums.BookingStatus.CANCELLED "
+            + "where b.id = :id and b.status = fpt.sportcentermanagement.common.enums.BookingStatus.CONFIRMED "
+            + "and b.deletedAt is null")
+    int cancelIfConfirmed(@Param("id") Long id);
 
     long countByStatusAndBookedAtGreaterThanEqualAndBookedAtLessThanAndDeletedAtIsNull(
             BookingStatus status,

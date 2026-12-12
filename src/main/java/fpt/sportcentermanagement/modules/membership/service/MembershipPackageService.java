@@ -57,7 +57,7 @@ public class MembershipPackageService {
         String name = request.name().trim();
         ensureUniqueName(name, null);
         MembershipPackage membershipPackage = new MembershipPackage();
-        apply(membershipPackage, request, name);
+        apply(membershipPackage, request, name, false);
         return MembershipPackageResponse.from(packageRepository.save(membershipPackage));
     }
 
@@ -66,7 +66,7 @@ public class MembershipPackageService {
         MembershipPackage membershipPackage = getNonDeletedPackage(id);
         String name = request.name().trim();
         ensureUniqueName(name, id);
-        apply(membershipPackage, request, name);
+        apply(membershipPackage, request, name, true);
         return MembershipPackageResponse.from(packageRepository.save(membershipPackage));
     }
 
@@ -92,23 +92,38 @@ public class MembershipPackageService {
         }
     }
 
-    private void apply(MembershipPackage membershipPackage, MembershipPackageRequest request, String name) {
+    private void apply(
+            MembershipPackage membershipPackage,
+            MembershipPackageRequest request,
+            String name,
+            boolean preserveOmittedType) {
         membershipPackage.setName(name);
         membershipPackage.setDescription(request.description());
         membershipPackage.setPrice(request.price());
         membershipPackage.setDurationDays(request.durationDays());
-        membershipPackage.setSessionLimit(request.sessionLimit());
         membershipPackage.setIsActive(request.isActive());
 
-        PackageType type = request.packageType() != null ? request.packageType() : PackageType.GROUP_CLASS;
+        PackageType type = request.packageType() != null
+                ? request.packageType()
+                : preserveOmittedType && membershipPackage.getPackageType() != null
+                        ? membershipPackage.getPackageType()
+                        : PackageType.GROUP_CLASS;
         membershipPackage.setPackageType(type);
+        Integer sessionLimit = request.sessionLimit() != null
+                ? request.sessionLimit()
+                : preserveOmittedType && type == PackageType.PERSONAL_TRAINING
+                        ? membershipPackage.getSessionLimit()
+                        : null;
+        membershipPackage.setSessionLimit(sessionLimit);
         if (type == PackageType.PERSONAL_TRAINING) {
-            if (request.sessionLimit() == null) {
+            if (sessionLimit == null) {
                 throw new BusinessException(HttpStatus.BAD_REQUEST, "PT packages require a session limit");
             }
             int duration = request.sessionDurationMinutes() != null
                     ? request.sessionDurationMinutes()
-                    : DEFAULT_PT_DURATION_MINUTES;
+                    : preserveOmittedType && membershipPackage.getSessionDurationMinutes() != null
+                            ? membershipPackage.getSessionDurationMinutes()
+                            : DEFAULT_PT_DURATION_MINUTES;
             if (!PT_DURATIONS.contains(duration)) {
                 throw new BusinessException(
                         HttpStatus.BAD_REQUEST,
