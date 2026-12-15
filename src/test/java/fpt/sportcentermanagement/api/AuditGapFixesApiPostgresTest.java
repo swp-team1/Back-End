@@ -95,6 +95,18 @@ class AuditGapFixesApiPostgresTest extends PostgresApiTestSupport {
         ).path("data");
         long sessionId = session.path("id").asLong();
 
+        // Reducing room capacity below an upcoming session's capacity (8) must fail with 409
+        exchange(
+                HttpMethod.PUT, "/api/v1/rooms/" + roomId, managerToken,
+                Map.of("name", room.path("name").asText(), "capacity", 5, "description", "Floor 2"),
+                409
+        );
+        exchange(
+                HttpMethod.PUT, "/api/v1/rooms/" + roomId, managerToken,
+                Map.of("name", room.path("name").asText(), "capacity", 8, "description", "Floor 2"),
+                200
+        );
+
         // Overlapping session in same room must fail with 409
         exchange(
                 HttpMethod.POST, "/api/v1/class-sessions", managerToken,

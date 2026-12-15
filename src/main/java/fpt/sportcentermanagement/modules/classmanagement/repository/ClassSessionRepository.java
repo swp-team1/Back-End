@@ -49,6 +49,21 @@ public interface ClassSessionRepository extends JpaRepository<ClassSession, Long
             @Param("fromDate") LocalDate fromDate
     );
 
+    @Lock(LockModeType.PESSIMISTIC_WRITE)
+    @Query("""
+            select session from ClassSession session
+            where session.room.id = :roomId
+              and session.status = :status
+              and session.deletedAt is null
+              and session.sessionDate >= :fromDate
+            order by session.sessionDate, session.startTime, session.id
+            """)
+    List<ClassSession> findUpcomingSessionsForRoomForUpdate(
+            @Param("roomId") Long roomId,
+            @Param("status") ClassSessionStatus status,
+            @Param("fromDate") LocalDate fromDate
+    );
+
     @Query("""
             select session.id from ClassSession session
             where session.scheduleRule.id = :ruleId
