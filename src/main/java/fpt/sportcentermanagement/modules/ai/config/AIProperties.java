@@ -7,9 +7,19 @@ import org.springframework.stereotype.Component;
 @ConfigurationProperties(prefix = "app.ai")
 public class AIProperties {
 
+    private boolean enabled = true;
     private String apiBaseUrl = "https://api.openai.com/v1";
     private String apiKey = "";
     private String model = "gpt-4o-mini";
+    private int timeoutSeconds = 30;
+
+    public boolean isEnabled() {
+        return enabled;
+    }
+
+    public void setEnabled(boolean enabled) {
+        this.enabled = enabled;
+    }
 
     public String getApiBaseUrl() {
         return apiBaseUrl;
@@ -33,5 +43,13 @@ public class AIProperties {
 
     public void setModel(String model) {
         this.model = model;
+    }
+
+    public int getTimeoutSeconds() {
+        return timeoutSeconds;
+    }
+
+    public void setTimeoutSeconds(int timeoutSeconds) {
+        this.timeoutSeconds = timeoutSeconds;
     }
 }

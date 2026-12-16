@@ -18,6 +18,8 @@ import fpt.sportcentermanagement.modules.user.repository.MemberProfileRepository
 import fpt.sportcentermanagement.modules.training.repository.TrainingRecordRepository;
 import fpt.sportcentermanagement.modules.user.entity.User;
 import fpt.sportcentermanagement.modules.user.repository.UserRepository;
+import org.slf4j.Logger;
+import org.slf4j.LoggerFactory;
 import org.springframework.http.HttpStatus;
 import org.springframework.stereotype.Service;
 import org.springframework.transaction.annotation.Transactional;
@@ -33,6 +35,7 @@ import java.util.Map;
 @Service
 public class AIService {
 
+    private static final Logger log = LoggerFactory.getLogger(AIService.class);
     private static final int MAX_HISTORY_MESSAGES = 20;
     private static final String SAFETY_GUIDANCE = """
             You are a helpful sports-center workout assistant. Give practical, moderate exercise guidance.
@@ -167,6 +170,9 @@ public class AIService {
     }
 
     private String requestProvider(List<Map<String, String>> messages) {
+        if (!properties.isEnabled()) {
+            throw new BusinessException(HttpStatus.SERVICE_UNAVAILABLE, "AI assistant is disabled");
+        }
         if (properties.getApiKey() == null || properties.getApiKey().isBlank()) {
             throw new BusinessException(HttpStatus.SERVICE_UNAVAILABLE, "AI assistant is not configured");
         }
@@ -192,6 +198,8 @@ public class AIService {
             }
             return content.trim();
         } catch (RestClientException ex) {
+            log.warn("AI provider request failed (model={}, baseUrl={}): {}",
+                    properties.getModel(), properties.getApiBaseUrl(), ex.getMessage());
             throw new BusinessException(HttpStatus.BAD_GATEWAY, "AI provider request failed");
         }
     }

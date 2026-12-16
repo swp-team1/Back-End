@@ -14,7 +14,7 @@ import org.springframework.web.bind.annotation.RestController;
 import java.util.Map;
 
 @RestController
-@RequestMapping("/api/sepay")
+@RequestMapping({"/api/sepay", "/api/v1/sepay"})
 @Tag(name = "Payments", description = "SePay webhook endpoint")
 public class SePayWebhookController {
 

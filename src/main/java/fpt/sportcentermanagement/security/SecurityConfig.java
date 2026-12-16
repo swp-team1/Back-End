@@ -54,6 +54,7 @@ public class SecurityConfig {
 
     private static final String[] PAYMENT_WEBHOOK_PATHS = {
             "/api/v1/payments/sepay/webhook",
+            "/api/v1/sepay/webhook",
             "/api/sepay/webhook"
     };
 

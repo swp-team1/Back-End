@@ -209,6 +209,144 @@ class PaymentApiPostgresTest extends PostgresApiTestSupport {
         assertThat(invoiceRepository.findByPaymentId(paymentId)).isPresent();
     }
 
+    @Test
+    void memberCanCancelPendingSubscriptionWithPendingSepayPaymentAndPurchaseAnother() throws Exception {
+        String memberEmail = uniqueEmail("cancel-sub-member");
+        registerMember(memberEmail);
+        String memberToken = login(memberEmail, PASSWORD);
+        var pkg1 = createPackage();
+        var pkg2 = createPackage();
+
+        long firstSubId = exchange(
+                HttpMethod.POST,
+                "/api/v1/subscriptions",
+                memberToken,
+                Map.of("membershipPackageId", pkg1.getId()),
+                201
+        ).path("data").path("id").asLong();
+
+        long pendingPaymentId = exchange(
+                HttpMethod.POST,
+                "/api/v1/payments/online/checkout",
+                memberToken,
+                Map.of("subscriptionId", firstSubId, "idempotencyKey", "cancel-sub-" + java.util.UUID.randomUUID()),
+                201
+        ).path("data").path("id").asLong();
+
+        JsonNode cancelledSub = exchange(
+                HttpMethod.POST,
+                "/api/v1/subscriptions/" + firstSubId + "/cancel",
+                memberToken,
+                null,
+                200
+        ).path("data");
+        assertThat(cancelledSub.path("status").asText()).isEqualTo("CANCELLED");
+        assertThat(paymentRepository.findById(pendingPaymentId).orElseThrow().getStatus())
+                .isEqualTo(PaymentStatus.FAILED);
+
+        JsonNode secondSub = exchange(
+                HttpMethod.POST,
+                "/api/v1/subscriptions",
+                memberToken,
+                Map.of("membershipPackageId", pkg2.getId()),
+                201
+        ).path("data");
+        assertThat(secondSub.path("status").asText()).isEqualTo("PENDING_PAYMENT");
+        assertThat(secondSub.path("membershipPackageId").asLong()).isEqualTo(pkg2.getId());
+    }
+
+    @Test
+    void sepayWebhookEdgeCasesWrongAmountReplayAndLateWebhookReconciliation() throws Exception {
+        String memberEmail = uniqueEmail("sepay-edge-member");
+        registerMember(memberEmail);
+        String memberToken = login(memberEmail, PASSWORD);
+        var manager = createUser(UserRole.MANAGER, uniqueEmail("sepay-edge-mgr"));
+        String managerToken = login(manager.getEmail(), PASSWORD);
+        var pkg = createPackage();
+
+        long subId = exchange(
+                HttpMethod.POST,
+                "/api/v1/subscriptions",
+                memberToken,
+                Map.of("membershipPackageId", pkg.getId()),
+                201
+        ).path("data").path("id").asLong();
+
+        long payment1Id = exchange(
+                HttpMethod.POST,
+                "/api/v1/payments/online/checkout",
+                memberToken,
+                Map.of("subscriptionId", subId, "idempotencyKey", "edge-p1-" + java.util.UUID.randomUUID()),
+                201
+        ).path("data").path("id").asLong();
+
+        // 1. Wrong amount via /api/v1/payments/sepay/webhook -> 409, remains PENDING
+        exchangeWithAuthHeader(
+                HttpMethod.POST,
+                "/api/v1/payments/sepay/webhook",
+                "Apikey pgtest-sepay-webhook-key",
+                Map.of(
+                        "id", 88001,
+                        "code", "DH" + payment1Id,
+                        "content", "Thanh toan DH" + payment1Id,
+                        "transferType", "in",
+                        "transferAmount", 1000,
+                        "referenceCode", "FT-WRONG-" + payment1Id
+                ),
+                409
+        );
+        assertThat(paymentRepository.findById(payment1Id).orElseThrow().getStatus()).isEqualTo(PaymentStatus.PENDING);
+
+        // 2. Member cancels payment1, then late webhook arrives on /api/v1/sepay/webhook -> RECONCILIATION_REQUIRED
+        exchange(
+                HttpMethod.POST,
+                "/api/v1/payments/" + payment1Id + "/cancel",
+                memberToken,
+                Map.of("reason", "Changed mind"),
+                200
+        );
+        assertThat(paymentRepository.findById(payment1Id).orElseThrow().getStatus()).isEqualTo(PaymentStatus.FAILED);
+
+        JsonNode lateRes = exchangeWithAuthHeader(
+                HttpMethod.POST,
+                "/api/v1/sepay/webhook",
+                "Apikey pgtest-sepay-webhook-key",
+                Map.of(
+                        "id", 88002,
+                        "code", "DH" + payment1Id,
+                        "content", "Thanh toan DH" + payment1Id,
+                        "transferType", "in",
+                        "transferAmount", pkg.getPrice(),
+                        "referenceCode", "FT-LATE-" + payment1Id
+                ),
+                200
+        );
+        assertThat(lateRes.path("success").asBoolean()).isTrue();
+        assertThat(paymentRepository.findById(payment1Id).orElseThrow().getStatus())
+                .isEqualTo(PaymentStatus.RECONCILIATION_REQUIRED);
+        assertThat(invoiceRepository.findByPaymentId(payment1Id)).isEmpty();
+
+        // 3. Offline payment and subscription cancel are both blocked while RECONCILIATION_REQUIRED exists
+        exchange(
+                HttpMethod.POST,
+                "/api/v1/payments/offline",
+                managerToken,
+                Map.of(
+                        "subscriptionId", subId,
+                        "paymentMethod", "CASH",
+                        "idempotencyKey", "edge-off-" + java.util.UUID.randomUUID()
+                ),
+                409
+        );
+        exchange(
+                HttpMethod.POST,
+                "/api/v1/subscriptions/" + subId + "/cancel",
+                memberToken,
+                null,
+                409
+        );
+    }
+
     private void assertSupportRequestWorkflow(String memberToken, String managerToken) throws Exception {
         JsonNode created = exchange(
                 HttpMethod.POST,

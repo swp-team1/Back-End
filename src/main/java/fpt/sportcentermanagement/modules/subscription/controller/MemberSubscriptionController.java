@@ -84,6 +84,22 @@ public class MemberSubscriptionController {
         ));
     }
 
+    @PostMapping("/{subscriptionId}/cancel")
+    @PreAuthorize("hasAnyRole('MEMBER', 'MANAGER', 'RECEPTIONIST')")
+    @Operation(summary = "Cancel a pending-payment subscription so the member can choose another package")
+    public ResponseEntity<ApiResponse<SubscriptionResponse>> cancelPending(
+            @AuthenticationPrincipal UserPrincipal principal,
+            @PathVariable Long subscriptionId) {
+        return ResponseEntity.ok(ApiResponse.success(
+                "Subscription cancelled",
+                subscriptionService.cancelPendingSubscription(
+                        principal.getId(),
+                        principal.getRole(),
+                        subscriptionId
+                )
+        ));
+    }
+
     @GetMapping("/me")
     @PreAuthorize("hasRole('MEMBER')")
     @Operation(summary = "List the authenticated member's subscriptions")

@@ -105,6 +105,30 @@ class AIServiceTest {
         verify(messageRepository, never()).save(any(AIMessage.class));
     }
 
+    @Test
+    void refusesAIRequestsWhenDisabled() {
+        AIProperties properties = configuredProperties();
+        properties.setEnabled(false);
+        AIMessageRepository messageRepository = mock(AIMessageRepository.class);
+        UserRepository userRepository = mock(UserRepository.class);
+        when(userRepository.findByIdAndDeletedAtIsNull(2L)).thenReturn(Optional.of(member()));
+        AIService service = new AIService(
+                properties,
+                mock(AIConversationRepository.class),
+                messageRepository,
+                userRepository,
+                mock(MemberProfileRepository.class),
+                mock(TrainingRecordRepository.class),
+                RestClient.builder()
+        );
+
+        assertThatThrownBy(() -> service.chat(2L, new AIChatRequest(null, "Help me train")))
+                .isInstanceOf(BusinessException.class)
+                .hasMessageContaining("disabled");
+
+        verify(messageRepository, never()).save(any(AIMessage.class));
+    }
+
     private AIProperties configuredProperties() {
         AIProperties properties = new AIProperties();
         properties.setApiBaseUrl("https://ai.test/v1");

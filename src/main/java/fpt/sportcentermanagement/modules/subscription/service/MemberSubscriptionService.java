@@ -2,6 +2,9 @@ package fpt.sportcentermanagement.modules.subscription.service;
 
 import fpt.sportcentermanagement.common.enums.NotificationType;
 import fpt.sportcentermanagement.common.enums.PackageType;
+import fpt.sportcentermanagement.common.enums.PaymentMethod;
+import fpt.sportcentermanagement.common.enums.PaymentProvider;
+import fpt.sportcentermanagement.common.enums.PaymentStatus;
 import fpt.sportcentermanagement.common.enums.SubscriptionStatus;
 import fpt.sportcentermanagement.common.enums.UserRole;
 import fpt.sportcentermanagement.common.exception.BusinessException;
@@ -9,12 +12,15 @@ import fpt.sportcentermanagement.common.exception.ResourceNotFoundException;
 import fpt.sportcentermanagement.modules.membership.entity.MembershipPackage;
 import fpt.sportcentermanagement.modules.membership.repository.MembershipPackageRepository;
 import fpt.sportcentermanagement.modules.notification.service.NotificationService;
+import fpt.sportcentermanagement.modules.payment.entity.Payment;
+import fpt.sportcentermanagement.modules.payment.repository.PaymentRepository;
 import fpt.sportcentermanagement.modules.subscription.dto.CreateSubscriptionRequest;
 import fpt.sportcentermanagement.modules.subscription.dto.SubscriptionResponse;
 import fpt.sportcentermanagement.modules.subscription.entity.MemberSubscription;
 import fpt.sportcentermanagement.modules.subscription.repository.MemberSubscriptionRepository;
 import fpt.sportcentermanagement.modules.user.entity.User;
 import fpt.sportcentermanagement.modules.user.repository.UserRepository;
+import org.springframework.beans.factory.annotation.Autowired;
 import org.springframework.beans.factory.annotation.Value;
 import org.springframework.http.HttpStatus;
 import org.springframework.scheduling.annotation.Scheduled;
@@ -37,6 +43,7 @@ public class MemberSubscriptionService {
     private final MemberSubscriptionRepository subscriptionRepository;
     private final UserRepository userRepository;
     private final NotificationService notificationService;
+    private final PaymentRepository paymentRepository;
     private final ZoneId centerZone;
 
     public MemberSubscriptionService(
@@ -45,10 +52,22 @@ public class MemberSubscriptionService {
             UserRepository userRepository,
             NotificationService notificationService,
             @Value("${app.center.time-zone:Asia/Ho_Chi_Minh}") String centerTimeZone) {
+        this(packageRepository, subscriptionRepository, userRepository, notificationService, null, centerTimeZone);
+    }
+
+    @Autowired
+    public MemberSubscriptionService(
+            MembershipPackageRepository packageRepository,
+            MemberSubscriptionRepository subscriptionRepository,
+            UserRepository userRepository,
+            NotificationService notificationService,
+            PaymentRepository paymentRepository,
+            @Value("${app.center.time-zone:Asia/Ho_Chi_Minh}") String centerTimeZone) {
         this.packageRepository = packageRepository;
         this.subscriptionRepository = subscriptionRepository;
         this.userRepository = userRepository;
         this.notificationService = notificationService;
+        this.paymentRepository = paymentRepository;
         this.centerZone = ZoneId.of(centerTimeZone);
     }
 
@@ -109,6 +128,60 @@ public class MemberSubscriptionService {
         }
         MembershipPackage membershipPackage = getAvailablePackage(current.getMembershipPackage().getId());
         return createPendingForMember(member, membershipPackage);
+    }
+
+    @Transactional
+    public SubscriptionResponse cancelPendingSubscription(Long actorId, UserRole actorRole, Long subscriptionId) {
+        MemberSubscription subscription = subscriptionRepository.findByIdForUpdate(subscriptionId)
+                .orElseThrow(() -> new ResourceNotFoundException("Subscription", subscriptionId));
+        if (actorRole == UserRole.MEMBER && !subscription.getMember().getId().equals(actorId)) {
+            throw new ResourceNotFoundException("Subscription", subscriptionId);
+        }
+        if (subscription.getStatus() != SubscriptionStatus.PENDING_PAYMENT) {
+            throw new BusinessException(HttpStatus.CONFLICT, "Only pending-payment subscriptions can be cancelled");
+        }
+        if (paymentRepository != null) {
+            if (paymentRepository.existsBySubscriptionIdAndStatus(subscriptionId, PaymentStatus.PAID)) {
+                throw new BusinessException(HttpStatus.CONFLICT, "Subscription already has a paid payment");
+            }
+            if (paymentRepository.existsBySubscriptionIdAndStatus(
+                    subscriptionId,
+                    PaymentStatus.RECONCILIATION_REQUIRED
+            )) {
+                throw new BusinessException(
+                        HttpStatus.CONFLICT,
+                        "A payment for this subscription requires gateway reconciliation"
+                );
+            }
+            for (Payment payment : paymentRepository.findBySubscriptionId(subscriptionId)) {
+                if (payment.getStatus() != PaymentStatus.PENDING) {
+                    continue;
+                }
+                Payment lockedPayment = paymentRepository.findByIdForUpdate(payment.getId()).orElse(payment);
+                if (lockedPayment.getStatus() != PaymentStatus.PENDING) {
+                    continue;
+                }
+                if (lockedPayment.getMethod() == PaymentMethod.ONLINE
+                        && lockedPayment.getProvider() != PaymentProvider.SEPAY) {
+                    lockedPayment.setStatus(PaymentStatus.RECONCILIATION_REQUIRED);
+                    lockedPayment.setFailureReason(
+                            "Online payment gateway is no longer available; manual reconciliation required"
+                    );
+                    paymentRepository.save(lockedPayment);
+                    throw new BusinessException(
+                            HttpStatus.CONFLICT,
+                            "A payment for this subscription requires gateway reconciliation"
+                    );
+                }
+                lockedPayment.setStatus(PaymentStatus.FAILED);
+                lockedPayment.setCancelledAt(Instant.now());
+                lockedPayment.setFailureReason("Subscription cancelled");
+                paymentRepository.save(lockedPayment);
+            }
+        }
+        subscription.setStatus(SubscriptionStatus.CANCELLED);
+        MemberSubscription saved = subscriptionRepository.save(subscription);
+        return SubscriptionResponse.from(saved);
     }
 
     @Transactional(readOnly = true)
