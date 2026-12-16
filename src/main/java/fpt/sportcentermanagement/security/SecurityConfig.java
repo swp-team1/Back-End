@@ -53,7 +53,8 @@ public class SecurityConfig {
     };
 
     private static final String[] PAYMENT_WEBHOOK_PATHS = {
-            "/api/v1/payments/payos/webhook"
+            "/api/v1/payments/sepay/webhook",
+            "/api/sepay/webhook"
     };
 
     private static final String[] SWAGGER_DEV_PATHS = {

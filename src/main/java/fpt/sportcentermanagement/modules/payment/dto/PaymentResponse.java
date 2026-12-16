@@ -70,9 +70,8 @@ public record PaymentResponse(
             return null;
         }
         String url = payment.getCheckoutUrl();
-        if (url != null && (url.startsWith("https://pay.payos.vn/")
-                || url.matches("http://(?:localhost|127\\.0\\.0\\.1):\\d+/payos-checkout/.*"))) {
-            return PaymentProvider.PAYOS;
+        if (url != null && url.contains("qr.sepay.vn")) {
+            return PaymentProvider.SEPAY;
         }
         return null;
     }

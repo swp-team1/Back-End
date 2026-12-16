@@ -14,8 +14,8 @@ import fpt.sportcentermanagement.modules.invoice.service.InvoiceService;
 import fpt.sportcentermanagement.modules.notification.service.NotificationService;
 import fpt.sportcentermanagement.modules.payment.dto.CreateOnlineCheckoutRequest;
 import fpt.sportcentermanagement.modules.payment.dto.PaymentResponse;
-import fpt.sportcentermanagement.modules.payment.dto.PayosWebhookRequest;
 import fpt.sportcentermanagement.modules.payment.dto.RecordOfflinePaymentRequest;
+import fpt.sportcentermanagement.modules.payment.dto.SePayWebhookRequest;
 import fpt.sportcentermanagement.modules.payment.entity.Payment;
 import fpt.sportcentermanagement.modules.payment.repository.PaymentRepository;
 import fpt.sportcentermanagement.modules.subscription.entity.MemberSubscription;
@@ -34,6 +34,7 @@ import java.time.Duration;
 import java.time.Instant;
 import java.util.Map;
 import java.util.Objects;
+import java.util.Optional;
 
 @Service
 public class PaymentTransactionService {
@@ -44,7 +45,7 @@ public class PaymentTransactionService {
     private final AuditLogRepository auditLogRepository;
     private final MemberSubscriptionRepository subscriptionRepository;
     private final UserRepository userRepository;
-    private final PayosGateway payosGateway;
+    private final SePayGateway sepayGateway;
     private final InvoiceService invoiceService;
     private final NotificationService notificationService;
     private final MemberSubscriptionService memberSubscriptionService;
@@ -57,7 +58,7 @@ public class PaymentTransactionService {
             AuditLogRepository auditLogRepository,
             MemberSubscriptionRepository subscriptionRepository,
             UserRepository userRepository,
-            PayosGateway payosGateway,
+            SePayGateway sepayGateway,
             InvoiceService invoiceService,
             NotificationService notificationService,
             MemberSubscriptionService memberSubscriptionService) {
@@ -65,7 +66,7 @@ public class PaymentTransactionService {
         this.auditLogRepository = auditLogRepository;
         this.subscriptionRepository = subscriptionRepository;
         this.userRepository = userRepository;
-        this.payosGateway = payosGateway;
+        this.sepayGateway = sepayGateway;
         this.invoiceService = invoiceService;
         this.notificationService = notificationService;
         this.memberSubscriptionService = memberSubscriptionService;
@@ -75,17 +76,17 @@ public class PaymentTransactionService {
     public OnlineCheckoutResult createOnlineCheckout(Long memberId, CreateOnlineCheckoutRequest request) {
         Payment existing = paymentRepository.findByIdempotencyKey(request.idempotencyKey()).orElse(null);
         if (existing != null) {
-            validateReplay(existing, memberId, request.subscriptionId(), PaymentMethod.ONLINE, PaymentProvider.PAYOS);
+            validateReplay(existing, memberId, request.subscriptionId(), PaymentMethod.ONLINE, PaymentProvider.SEPAY);
             Long subscriptionId = existing.getSubscription().getId();
             Long paymentId = existing.getId();
-            MemberSubscription subscription = subscriptionRepository.findByIdForUpdate(subscriptionId)
+            subscriptionRepository.findByIdForUpdate(subscriptionId)
                     .orElseThrow(() -> new ResourceNotFoundException("Subscription", subscriptionId));
             Payment lockedPayment = paymentRepository.findByIdForUpdate(paymentId)
                     .orElseThrow(() -> new ResourceNotFoundException("Payment", paymentId));
             if (lockedPayment.getStatus() != PaymentStatus.PENDING || lockedPayment.getCheckoutUrl() != null) {
                 return new OnlineCheckoutResult(PaymentResponse.from(lockedPayment), true);
             }
-            return createOrRecoverCheckout(lockedPayment, subscription);
+            return populateSepayCheckout(lockedPayment);
         }
 
         MemberSubscription subscription = getPendingSubscription(request.subscriptionId());
@@ -94,27 +95,31 @@ public class PaymentTransactionService {
         }
         existing = paymentRepository.findByIdempotencyKey(request.idempotencyKey()).orElse(null);
         if (existing != null) {
-            validateReplay(existing, memberId, request.subscriptionId(), PaymentMethod.ONLINE, PaymentProvider.PAYOS);
+            validateReplay(existing, memberId, request.subscriptionId(), PaymentMethod.ONLINE, PaymentProvider.SEPAY);
             Long paymentId = existing.getId();
             Payment lockedPayment = paymentRepository.findByIdForUpdate(paymentId)
                     .orElseThrow(() -> new ResourceNotFoundException("Payment", paymentId));
             if (lockedPayment.getStatus() != PaymentStatus.PENDING || lockedPayment.getCheckoutUrl() != null) {
                 return new OnlineCheckoutResult(PaymentResponse.from(lockedPayment), true);
             }
-            return createOrRecoverCheckout(lockedPayment, subscription);
+            return populateSepayCheckout(lockedPayment);
         }
         rejectConflictingPayments(subscription.getId());
+
+        if (!sepayGateway.isConfigured()) {
+            throw new BusinessException(HttpStatus.SERVICE_UNAVAILABLE, "SePay is not fully configured");
+        }
 
         Payment payment = newPayment(
                 subscription,
                 PaymentMethod.ONLINE,
-                PaymentProvider.PAYOS,
+                PaymentProvider.SEPAY,
                 request.idempotencyKey(),
                 userRepository.findByIdAndDeletedAtIsNull(memberId)
                         .orElseThrow(() -> new ResourceNotFoundException("User", memberId))
         );
         payment = paymentRepository.saveAndFlush(payment);
-        return createOrRecoverCheckout(payment, subscription);
+        return populateSepayCheckout(payment);
     }
 
     @Transactional
@@ -161,98 +166,75 @@ public class PaymentTransactionService {
     }
 
     @Transactional
-    public void processPayosWebhook(PayosWebhookRequest request) {
-        if (request == null || !payosGateway.verifyWebhook(request.data(), request.signature())) {
-            throw new BusinessException(HttpStatus.BAD_REQUEST, "Invalid PayOS webhook signature");
+    public void processSepayWebhook(SePayWebhookRequest request, String authorizationHeader) {
+        if (request == null || !sepayGateway.verifyWebhook(authorizationHeader)) {
+            throw new BusinessException(HttpStatus.UNAUTHORIZED, "Invalid SePay webhook authorization");
         }
-        Long orderCode = toLong(request.data().get("orderCode"), "orderCode");
-        long amount = toLong(request.data().get("amount"), "amount");
+        if (!"in".equalsIgnoreCase(request.transferType())) {
+            log.debug("Ignored non-incoming SePay transfer transferType={} id={}", request.transferType(), request.id());
+            return;
+        }
+        if (request.transferAmount() == null || request.transferAmount().compareTo(BigDecimal.ZERO) <= 0) {
+            throw new BusinessException(HttpStatus.BAD_REQUEST, "SePay webhook has an invalid transferAmount");
+        }
 
-        // Acquire locks in canonical MemberSubscription -> Payment order when subscriptionId is available
-        paymentRepository.findSubscriptionIdById(orderCode)
+        Optional<Long> extractedPaymentId = sepayGateway.extractPaymentId(request);
+        if (extractedPaymentId.isEmpty()) {
+            log.warn("Ignored SePay transfer id={} without a matching payment code", request.id());
+            return;
+        }
+        Long paymentId = extractedPaymentId.get();
+
+        // Acquire locks in canonical MemberSubscription -> Payment order to prevent deadlocks.
+        paymentRepository.findSubscriptionIdById(paymentId)
                 .ifPresent(subscriptionRepository::findByIdForUpdate);
 
-        Payment payment = paymentRepository.findByIdForUpdate(orderCode)
-                .orElseThrow(() -> new ResourceNotFoundException("Payment", orderCode));
+        Payment payment = paymentRepository.findByIdForUpdate(paymentId)
+                .orElseThrow(() -> new ResourceNotFoundException("Payment", paymentId));
         MemberSubscription subscription = subscriptionRepository.findByIdForUpdate(payment.getSubscription().getId())
                 .orElse(payment.getSubscription());
 
         if (payment.getMethod() != PaymentMethod.ONLINE) {
-            throw new BusinessException(HttpStatus.CONFLICT, "PayOS webhook does not match an online payment");
+            throw new BusinessException(HttpStatus.CONFLICT, "SePay webhook does not match an online payment");
         }
-        if (payment.getProvider() != null && payment.getProvider() != PaymentProvider.PAYOS) {
-            throw new BusinessException(HttpStatus.CONFLICT, "PayOS webhook does not match a PayOS payment");
+        if (payment.getProvider() != null && payment.getProvider() != PaymentProvider.SEPAY) {
+            throw new BusinessException(HttpStatus.CONFLICT, "SePay webhook does not match a SePay payment");
         }
-        if (payment.getAmount().compareTo(BigDecimal.valueOf(amount)) != 0) {
-            throw new BusinessException(HttpStatus.CONFLICT, "PayOS payment amount does not match the order");
-        }
-        String currency = stringValue(request.data().get("currency"));
-        if (currency != null && !"VND".equals(currency)) {
-            throw new BusinessException(HttpStatus.CONFLICT, "PayOS payment currency does not match VND");
-        }
-        String paymentLinkId = stringValue(request.data().get("paymentLinkId"));
-        if (paymentLinkId != null && payment.getTransactionReference() != null
-                && !payment.getTransactionReference().equals(paymentLinkId)
-                && payment.getStatus() != PaymentStatus.PAID) {
-            throw new BusinessException(HttpStatus.CONFLICT, "PayOS webhook does not match the payment link");
+        if (payment.getAmount().compareTo(request.transferAmount()) != 0) {
+            throw new BusinessException(HttpStatus.CONFLICT, "SePay payment amount does not match the order");
         }
         if (payment.getStatus() == PaymentStatus.PAID) {
             return;
         }
 
-        boolean paid = Boolean.TRUE.equals(request.success())
-                && "00".equals(request.code())
-                && "00".equals(stringValue(request.data().get("code")));
-        if (!paid) {
-            if (payment.getStatus() != PaymentStatus.PENDING) {
-                return;
-            }
-            if (paymentLinkId != null && payment.getTransactionReference() == null) {
-                payment.setTransactionReference(paymentLinkId);
-            }
-            if (!payosGateway.isCheckoutClosed(payment.getId(), payment.getAmount(), paymentLinkId)) {
-                paymentRepository.save(payment);
-                return;
-            }
-            payment.setStatus(PaymentStatus.FAILED);
-            payment.setFailureReason("PayOS payment was not completed");
-            payment.setCancelledAt(Instant.now());
-            paymentRepository.save(payment);
-            notificationService.create(
-                    subscription.getMember().getId(),
-                    NotificationType.PAYMENT_FAILED,
-                    "Payment was not completed",
-                    "Your online payment for subscription " + subscription.getId()
-                            + " was not completed."
-            );
-            return;
+        String bankReference = sepayGateway.resolveBankReference(request);
+        if (bankReference != null
+                && paymentRepository.existsByTransactionReferenceAndIdNot(bankReference, payment.getId())) {
+            throw new BusinessException(HttpStatus.CONFLICT, "SePay transaction reference was already used");
         }
 
-        boolean paymentAwaitingPayosSettlement = payment.getStatus() == PaymentStatus.RECONCILIATION_REQUIRED
-                && payment.getFailureReason() != null
-                && payment.getFailureReason().startsWith("PayOS reports that the payment was already completed");
-        boolean paymentClosed = payment.getStatus() != PaymentStatus.PENDING && !paymentAwaitingPayosSettlement;
+        boolean paymentClosed = payment.getStatus() != PaymentStatus.PENDING;
         boolean subscriptionAlreadyHandled = subscription.getStatus() != SubscriptionStatus.PENDING_PAYMENT
                 || paymentRepository.existsBySubscriptionIdAndStatus(subscription.getId(), PaymentStatus.PAID);
         if (paymentClosed || subscriptionAlreadyHandled) {
             log.warn(
-                    "Ignored late PayOS payment confirmation paymentId={} subscriptionId={} paymentStatus={} subscriptionStatus={}",
+                    "Ignored late SePay confirmation paymentId={} subscriptionId={} paymentStatus={} subscriptionStatus={}",
                     payment.getId(),
                     subscription.getId(),
                     payment.getStatus(),
                     subscription.getStatus()
             );
             payment.setStatus(PaymentStatus.RECONCILIATION_REQUIRED);
-            String lateNote = "Late PayOS confirmation received; refund required";
+            String lateNote = "Late SePay confirmation received; refund required";
             boolean alreadyNotified = payment.getFailureReason() != null
                     && payment.getFailureReason().contains(lateNote);
-            payment.setFailureReason(appendFailureNote(
-                    payment.getFailureReason(),
-                    lateNote
-            ));
+            payment.setFailureReason(appendFailureNote(payment.getFailureReason(), lateNote));
+            if (bankReference != null) {
+                payment.setTransactionReference(bankReference);
+            }
             paymentRepository.save(payment);
             if (!alreadyNotified) {
-                String message = "A late PayOS payment for subscription " + subscription.getId()
+                String message = "A late SePay payment for subscription " + subscription.getId()
                         + " was received after the payment closed or subscription was already settled. "
                         + "Reconcile the account and refund if needed.";
                 notificationService.create(
@@ -273,12 +255,11 @@ public class PaymentTransactionService {
         }
 
         if (payment.getProvider() == null) {
-            payment.setProvider(PaymentProvider.PAYOS);
+            payment.setProvider(PaymentProvider.SEPAY);
         }
         payment.setStatus(PaymentStatus.PAID);
         payment.setPaidAt(Instant.now());
-        String bankReference = stringValue(request.data().get("reference"));
-        if (bankReference != null && !bankReference.isBlank()) {
+        if (bankReference != null) {
             payment.setTransactionReference(bankReference);
         }
         paymentRepository.save(payment);
@@ -301,63 +282,19 @@ public class PaymentTransactionService {
         );
     }
 
-    private OnlineCheckoutResult createOrRecoverCheckout(Payment payment, MemberSubscription subscription) {
+    private OnlineCheckoutResult populateSepayCheckout(Payment payment) {
         if (payment.getProvider() == null) {
-            payment.setProvider(PaymentProvider.PAYOS);
+            payment.setProvider(PaymentProvider.SEPAY);
         }
         if (payment.getExpiresAt() == null) {
             payment.setExpiresAt(Instant.now().plus(Duration.ofMinutes(Math.max(1L, pendingExpirationMinutes))));
         }
-        try {
-            var existingCheckout = payosGateway.findCheckout(payment.getId(), payment.getAmount());
-            if (existingCheckout.isEmpty()
-                    && (payment.getTransactionReference() != null || payment.getCheckoutUrl() != null)) {
-                return new OnlineCheckoutResult(PaymentResponse.from(payment), false);
-            }
-            PayosGateway.CheckoutLink checkout = existingCheckout.orElseGet(() -> payosGateway.createCheckout(
-                    payment.getId(),
-                    payment.getAmount(),
-                    subscription.getMembershipPackage().getName(),
-                    payment.getExpiresAt()
-            ));
-            payment.setTransactionReference(checkout.paymentLinkId());
-            if ("PAID".equalsIgnoreCase(checkout.status())) {
-                payment.setStatus(PaymentStatus.RECONCILIATION_REQUIRED);
-                payment.setFailureReason("PayOS reports that the payment was already completed");
-                paymentRepository.save(payment);
-                notificationService.createForRole(
-                        UserRole.MANAGER,
-                        NotificationType.PAYMENT_RECONCILIATION_REQUIRED,
-                        "PayOS payment requires reconciliation",
-                        "PayOS reports payment " + payment.getId() + " as paid while the local record is not settled. "
-                                + "Verify the transaction before allowing another payment."
-                );
-                return new OnlineCheckoutResult(PaymentResponse.from(payment), false);
-            }
-            if ("CANCELLED".equalsIgnoreCase(checkout.status())
-                    || "EXPIRED".equalsIgnoreCase(checkout.status())) {
-                payment.setStatus(PaymentStatus.FAILED);
-                payment.setCancelledAt(Instant.now());
-                payment.setFailureReason("PayOS payment link is " + checkout.status().toLowerCase());
-                paymentRepository.save(payment);
-                notificationService.create(
-                        subscription.getMember().getId(),
-                        NotificationType.PAYMENT_FAILED,
-                        "Payment was not completed",
-                        "Your online payment for subscription " + subscription.getId()
-                                + " was not completed."
-                );
-                return new OnlineCheckoutResult(PaymentResponse.from(payment), true);
-            }
-            payment.setCheckoutUrl(checkout.checkoutUrl());
-            paymentRepository.save(payment);
-            return new OnlineCheckoutResult(PaymentResponse.from(payment), true);
-        } catch (BusinessException ex) {
-            if (ex.getStatus() != HttpStatus.BAD_GATEWAY) {
-                throw ex;
-            }
-            return new OnlineCheckoutResult(PaymentResponse.from(payment), false);
+        if (payment.getTransactionReference() == null || payment.getTransactionReference().isBlank()) {
+            payment.setTransactionReference(sepayGateway.paymentCodeFor(payment.getId()));
         }
+        payment.setCheckoutUrl(sepayGateway.buildCheckoutQrUrl(payment.getId(), payment.getAmount()));
+        paymentRepository.save(payment);
+        return new OnlineCheckoutResult(PaymentResponse.from(payment), true);
     }
 
     private MemberSubscription getPendingSubscription(Long subscriptionId) {
@@ -371,16 +308,10 @@ public class PaymentTransactionService {
 
     private void rejectConflictingPayments(Long subscriptionId) {
         if (paymentRepository.existsBySubscriptionIdAndStatus(subscriptionId, PaymentStatus.PAID)) {
-            throw new BusinessException(
-                    HttpStatus.CONFLICT,
-                    "Subscription already has a paid payment"
-            );
+            throw new BusinessException(HttpStatus.CONFLICT, "Subscription already has a paid payment");
         }
         if (paymentRepository.existsBySubscriptionIdAndStatus(subscriptionId, PaymentStatus.PENDING)) {
-            throw new BusinessException(
-                    HttpStatus.CONFLICT,
-                    "A pending payment already exists for this subscription"
-            );
+            throw new BusinessException(HttpStatus.CONFLICT, "A pending payment already exists for this subscription");
         }
         if (paymentRepository.existsBySubscriptionIdAndStatus(
                 subscriptionId,
@@ -440,21 +371,6 @@ public class PaymentTransactionService {
                 ? note
                 : existingReason + " | " + note;
         return combined.length() > 500 ? combined.substring(0, 500) : combined;
-    }
-
-    private Long toLong(Object value, String field) {
-        try {
-            if (value == null) {
-                throw new NumberFormatException("missing");
-            }
-            return new BigDecimal(String.valueOf(value)).longValueExact();
-        } catch (NumberFormatException | ArithmeticException ex) {
-            throw new BusinessException(HttpStatus.BAD_REQUEST, "PayOS webhook has an invalid " + field);
-        }
-    }
-
-    private String stringValue(Object value) {
-        return value == null ? null : String.valueOf(value);
     }
 
     public record OnlineCheckoutResult(PaymentResponse payment, boolean checkoutReady) {

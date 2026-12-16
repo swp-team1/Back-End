@@ -85,7 +85,7 @@ CREATE DATABASE sports_center;
    JWT_ACCESS_EXPIRATION_MS=900000
    JWT_REFRESH_EXPIRATION_MS=2592000000
    ```
-   Use a generated secret rather than the placeholder. JWT expiration values are in milliseconds. For online payments configure the PayOS client ID, API key, checksum key, return URL, and cancel URL in `.env` or a secret store; never commit live credentials.
+   Use a generated secret rather than the placeholder. JWT expiration values are in milliseconds. For online payments configure SePay bank code, account number, code prefix, and webhook API key in `.env` or a secret store; never commit live credentials.
 
 ## 9. Run Locally
 
@@ -141,9 +141,9 @@ The harness writes JUnit XML under `target/surefire-reports` and a JSON summary 
 ## 13. Payment, support, and reporting APIs
 
 - Anyone can list active packages at `GET /api/v1/membership-packages`. Center Managers can list all non-deleted packages at `GET /api/v1/membership-packages/manage`, create and update packages with `POST` / `PUT /api/v1/membership-packages[/{id}]`, and soft-delete with `DELETE /api/v1/membership-packages/{id}`.
-- Members create a pending subscription with `POST /api/v1/subscriptions`, then start PayOS checkout with `POST /api/v1/payments/online/checkout` using an `idempotencyKey`. To renew an active or expired subscription, use `POST /api/v1/subscriptions/{subscriptionId}/renew`; the new period starts after the latest unexpired active/scheduled period. Only one unpaid subscription per member is allowed at a time.
+- Members create a pending subscription with `POST /api/v1/subscriptions`, then start SePay QR checkout with `POST /api/v1/payments/online/checkout` using an `idempotencyKey`. To renew an active or expired subscription, use `POST /api/v1/subscriptions/{subscriptionId}/renew`; the new period starts after the latest unexpired active/scheduled period. Only one unpaid subscription per member is allowed at a time.
 - Center Managers and Receptionists record cash or bank-transfer payments at `POST /api/v1/payments/offline`. Both successful online and offline payments activate the subscription and issue one invoice in the same database transaction.
-- Payment responses expose `canRetryOnline` and `canPayOffline`; clients must not offer offline collection while an online attempt is pending or `RECONCILIATION_REQUIRED`. PayOS checkout returns `202 Accepted` when link state is uncertain. Unknown or legacy online payments require Manager reconciliation before they can be closed.
+- Payment responses expose `canRetryOnline` and `canPayOffline`; clients must not offer offline collection while an online attempt is pending or `RECONCILIATION_REQUIRED`. SePay webhooks are accepted at `POST /api/v1/payments/sepay/webhook` and `POST /api/sepay/webhook` (returning `{"success": true}` for SePay CLI and production compatibility). Unknown or legacy online payments require Manager reconciliation before they can be closed.
 
 For databases with previous gateway transactions, apply `src/main/resources/db/manual/V5__remove_vnpay.sql` after V3 and both V4 manual scripts before deploying this version. It moves unresolved legacy online payments to manual reconciliation and removes the retired provider value from the database constraint.
 - A paid renewal for a future period is marked `SCHEDULED` until its start date. The daily job controlled by `SUBSCRIPTION_EXPIRY_CRON` activates scheduled periods and marks subscriptions `EXPIRED` after their end date, notifying members for both transitions.

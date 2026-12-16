@@ -11,20 +11,18 @@ import fpt.sportcentermanagement.common.response.PagedResponse;
 import fpt.sportcentermanagement.modules.notification.service.NotificationService;
 import fpt.sportcentermanagement.modules.payment.dto.CreateOnlineCheckoutRequest;
 import fpt.sportcentermanagement.modules.payment.dto.PaymentResponse;
-import fpt.sportcentermanagement.modules.payment.dto.PayosWebhookRequest;
 import fpt.sportcentermanagement.modules.payment.dto.RecordOfflinePaymentRequest;
+import fpt.sportcentermanagement.modules.payment.dto.SePayWebhookRequest;
 import fpt.sportcentermanagement.modules.payment.entity.Payment;
 import fpt.sportcentermanagement.modules.payment.repository.PaymentRepository;
 import fpt.sportcentermanagement.modules.subscription.repository.MemberSubscriptionRepository;
 import jakarta.persistence.criteria.Predicate;
-import org.slf4j.Logger;
-import org.slf4j.LoggerFactory;
 import org.springframework.beans.factory.annotation.Autowired;
 import org.springframework.beans.factory.annotation.Value;
 import org.springframework.dao.DataIntegrityViolationException;
 import org.springframework.data.domain.Page;
-import org.springframework.data.domain.Pageable;
 import org.springframework.data.domain.PageRequest;
+import org.springframework.data.domain.Pageable;
 import org.springframework.data.domain.Sort;
 import org.springframework.data.jpa.domain.Specification;
 import org.springframework.http.HttpStatus;
@@ -42,14 +40,11 @@ public class PaymentService {
 
     private static final int MAX_EXCEL_EXPORT_ROWS = 10_000;
 
-    private static final Logger log = LoggerFactory.getLogger(PaymentService.class);
-
     private final PaymentRepository paymentRepository;
     private final MemberSubscriptionRepository subscriptionRepository;
     private final PaymentTransactionService transactionService;
     private final NotificationService notificationService;
     private final PaymentExportService paymentExportService;
-    private final PayosGateway payosGateway;
     private final long pendingExpirationMinutes;
 
     public PaymentService(
@@ -64,7 +59,6 @@ public class PaymentService {
                 transactionService,
                 notificationService,
                 paymentExportService,
-                null,
                 pendingExpirationMinutes
         );
     }
@@ -76,14 +70,12 @@ public class PaymentService {
             PaymentTransactionService transactionService,
             NotificationService notificationService,
             PaymentExportService paymentExportService,
-            PayosGateway payosGateway,
             @Value("${app.payment.pending-expiration-minutes:15}") long pendingExpirationMinutes) {
         this.paymentRepository = paymentRepository;
         this.subscriptionRepository = subscriptionRepository;
         this.transactionService = transactionService;
         this.notificationService = notificationService;
         this.paymentExportService = paymentExportService;
-        this.payosGateway = payosGateway;
         this.pendingExpirationMinutes = Math.max(1L, pendingExpirationMinutes);
     }
 
@@ -111,8 +103,8 @@ public class PaymentService {
         }
     }
 
-    public void processPayosWebhook(PayosWebhookRequest request) {
-        transactionService.processPayosWebhook(request);
+    public void processSepayWebhook(SePayWebhookRequest request, String authorizationHeader) {
+        transactionService.processSepayWebhook(request, authorizationHeader);
     }
 
     @Transactional(readOnly = true)
@@ -183,29 +175,9 @@ public class PaymentService {
             throw new BusinessException(HttpStatus.CONFLICT, "Only pending payments can be cancelled");
         }
         String effectiveReason = reason != null && !reason.isBlank() ? reason.trim() : "Cancelled";
-        if (payment.getMethod() == PaymentMethod.ONLINE && !isPayosPayment(payment)) {
+        if (payment.getMethod() == PaymentMethod.ONLINE && !isSepayPayment(payment)) {
             markUnknownGatewayReconciliation(payment);
             return PaymentResponse.from(payment);
-        }
-        if (isPayosPayment(payment)) {
-            if (payosGateway == null) {
-                throw new BusinessException(HttpStatus.SERVICE_UNAVAILABLE, "PayOS cancellation is unavailable");
-            }
-            PayosGateway.CancelOutcome outcome = payosGateway.cancelPayment(payment.getId(), effectiveReason);
-            if (outcome == PayosGateway.CancelOutcome.ALREADY_PAID) {
-                markPayosReconciliation(payment, "PayOS reports that the payment was already completed");
-                return PaymentResponse.from(payment);
-            }
-            if (outcome == PayosGateway.CancelOutcome.SKIPPED_UNCONFIGURED) {
-                throw new BusinessException(HttpStatus.SERVICE_UNAVAILABLE, "PayOS is not fully configured");
-            }
-            if (outcome != PayosGateway.CancelOutcome.CANCELLED
-                    && outcome != PayosGateway.CancelOutcome.ALREADY_CLOSED) {
-                throw new BusinessException(
-                        HttpStatus.BAD_GATEWAY,
-                        "PayOS did not confirm that the payment link is closed"
-                );
-            }
         }
         payment.setStatus(PaymentStatus.FAILED);
         payment.setCancelledAt(Instant.now());
@@ -227,33 +199,10 @@ public class PaymentService {
             if (payment == null || payment.getStatus() != PaymentStatus.PENDING) {
                 continue;
             }
-            if (payment.getMethod() == PaymentMethod.ONLINE && !isPayosPayment(payment)) {
+            if (payment.getMethod() == PaymentMethod.ONLINE && !isSepayPayment(payment)) {
                 markUnknownGatewayReconciliation(payment);
                 expiredCount++;
                 continue;
-            }
-            if (isPayosPayment(payment)) {
-                if (payosGateway == null) {
-                    log.warn("Skipped expiring PayOS paymentId={} because gateway is unavailable", payment.getId());
-                    continue;
-                }
-                try {
-                    PayosGateway.CancelOutcome outcome = payosGateway.cancelPayment(payment.getId(), "Payment expired");
-                    if (outcome == PayosGateway.CancelOutcome.ALREADY_PAID) {
-                        log.warn("Skipped expiring PayOS paymentId={} because gateway reports PAID", payment.getId());
-                        markPayosReconciliation(payment, "PayOS reports that the payment was already completed");
-                        expiredCount++;
-                        continue;
-                    }
-                    if (outcome != PayosGateway.CancelOutcome.CANCELLED
-                            && outcome != PayosGateway.CancelOutcome.ALREADY_CLOSED) {
-                        log.warn("Skipped expiring PayOS paymentId={} because gateway did not confirm closure", payment.getId());
-                        continue;
-                    }
-                } catch (RuntimeException ex) {
-                    log.warn("Failed to sync PayOS cancellation on expiry for paymentId={}: {}", payment.getId(), ex.getMessage());
-                    continue;
-                }
             }
             payment.setStatus(PaymentStatus.FAILED);
             payment.setFailureReason("Payment expired");
@@ -277,9 +226,9 @@ public class PaymentService {
                 .ifPresent(subscriptionRepository::findByIdForUpdate);
     }
 
-    private boolean isPayosPayment(Payment payment) {
+    private boolean isSepayPayment(Payment payment) {
         return payment.getMethod() == PaymentMethod.ONLINE
-                && payment.getProvider() == PaymentProvider.PAYOS;
+                && payment.getProvider() == PaymentProvider.SEPAY;
     }
 
     private void markUnknownGatewayReconciliation(Payment payment) {
@@ -291,19 +240,6 @@ public class PaymentService {
                 NotificationType.PAYMENT_RECONCILIATION_REQUIRED,
                 "Online payment requires reconciliation",
                 "Payment " + payment.getId() + " has no supported gateway. Verify its settlement before closing it."
-        );
-    }
-
-    private void markPayosReconciliation(Payment payment, String reason) {
-        payment.setStatus(PaymentStatus.RECONCILIATION_REQUIRED);
-        payment.setFailureReason(reason);
-        paymentRepository.save(payment);
-        notificationService.createForRole(
-                UserRole.MANAGER,
-                NotificationType.PAYMENT_RECONCILIATION_REQUIRED,
-                "PayOS payment requires reconciliation",
-                "PayOS reports payment " + payment.getId() + " as paid while the local record is not settled. "
-                        + "Verify the transaction before allowing another payment."
         );
     }
 

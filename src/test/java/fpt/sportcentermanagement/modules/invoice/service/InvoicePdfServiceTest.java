@@ -54,9 +54,9 @@ class InvoicePdfServiceTest {
         payment.setId(99L);
         payment.setSubscription(sub);
         payment.setMethod(PaymentMethod.ONLINE);
-        payment.setProvider(PaymentProvider.PAYOS);
+        payment.setProvider(PaymentProvider.SEPAY);
         payment.setStatus(PaymentStatus.PAID);
-        payment.setTransactionReference("payos-link-99");
+        payment.setTransactionReference("sepay-ref-99");
         payment.setPaidAt(Instant.parse("2026-12-09T10:00:00Z"));
         payment.setAmount(new BigDecimal("500000.00"));
 
@@ -75,7 +75,7 @@ class InvoicePdfServiceTest {
             assertThat(text).contains("Nguyễn Thị Ánh Tuyết");
             assertThat(text).contains("Gói Tập Thể Hình Đặc Biệt Ưu Đãi");
             assertThat(text).contains("Sessions Included").contains("5");
-            assertThat(text).contains("Payment Confirmed By").contains("PAYOS (online gateway)");
+            assertThat(text).contains("Payment Confirmed By").contains("SEPAY (online gateway)");
         }
     }
 }

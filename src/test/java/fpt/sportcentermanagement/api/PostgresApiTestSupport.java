@@ -91,6 +91,29 @@ abstract class PostgresApiTestSupport {
         return objectMapper.readTree(response.body());
     }
 
+    protected JsonNode exchangeWithAuthHeader(
+            HttpMethod method,
+            String path,
+            String authorizationHeader,
+            Object body,
+            int expectedStatus) throws Exception {
+        HttpRequest.Builder request = HttpRequest.newBuilder(URI.create("http://localhost:" + port + path))
+                .header(HttpHeaders.ACCEPT, MediaType.APPLICATION_JSON_VALUE);
+        if (body != null) {
+            request.header(HttpHeaders.CONTENT_TYPE, MediaType.APPLICATION_JSON_VALUE);
+            request.method(method.name(), HttpRequest.BodyPublishers.ofString(objectMapper.writeValueAsString(body)));
+        } else {
+            request.method(method.name(), HttpRequest.BodyPublishers.noBody());
+        }
+        if (authorizationHeader != null) {
+            request.header(HttpHeaders.AUTHORIZATION, authorizationHeader);
+        }
+
+        HttpResponse<String> response = httpClient.send(request.build(), HttpResponse.BodyHandlers.ofString());
+        assertThat(response.statusCode()).isEqualTo(expectedStatus);
+        return objectMapper.readTree(response.body());
+    }
+
     protected byte[] exchangeBytes(String path, String accessToken) throws Exception {
         HttpRequest.Builder request = HttpRequest.newBuilder(URI.create("http://localhost:" + port + path))
                 .GET();

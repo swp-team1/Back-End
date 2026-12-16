@@ -145,6 +145,70 @@ class PaymentApiPostgresTest extends PostgresApiTestSupport {
         );
     }
 
+    @Test
+    void sepayOnlineCheckoutAndWebhookActivatesSubscriptionAndIssuesInvoice() throws Exception {
+        String memberEmail = uniqueEmail("sepay-member");
+        registerMember(memberEmail);
+        String memberToken = login(memberEmail, PASSWORD);
+        var membershipPackage = createPackage();
+
+        JsonNode pendingSub = exchange(
+                HttpMethod.POST,
+                "/api/v1/subscriptions",
+                memberToken,
+                Map.of("membershipPackageId", membershipPackage.getId()),
+                201
+        ).path("data");
+        long subscriptionId = pendingSub.path("id").asLong();
+
+        JsonNode checkout = exchange(
+                HttpMethod.POST,
+                "/api/v1/payments/online/checkout",
+                memberToken,
+                Map.of("subscriptionId", subscriptionId, "idempotencyKey", "sepay-" + java.util.UUID.randomUUID()),
+                201
+        ).path("data");
+        long paymentId = checkout.path("id").asLong();
+        String expectedCode = "DH" + paymentId;
+        assertThat(checkout.path("provider").asText()).isEqualTo("SEPAY");
+        assertThat(checkout.path("status").asText()).isEqualTo(PaymentStatus.PENDING.name());
+        assertThat(checkout.path("transactionReference").asText()).isEqualTo(expectedCode);
+        assertThat(checkout.path("checkoutUrl").asText()).contains("qr.sepay.vn/img").contains("des=" + expectedCode);
+
+        Map<String, Object> webhookPayload = Map.of(
+                "id", 77001,
+                "gateway", "MBBank",
+                "accountNumber", "0123456789",
+                "code", expectedCode,
+                "content", "Thanh toan " + expectedCode,
+                "transferType", "in",
+                "transferAmount", membershipPackage.getPrice(),
+                "referenceCode", "FT-SEPAY-" + paymentId
+        );
+
+        exchangeWithAuthHeader(
+                HttpMethod.POST,
+                "/api/sepay/webhook",
+                "Apikey wrong-key",
+                webhookPayload,
+                401
+        );
+
+        JsonNode webhookResponse = exchangeWithAuthHeader(
+                HttpMethod.POST,
+                "/api/sepay/webhook",
+                "Apikey pgtest-sepay-webhook-key",
+                webhookPayload,
+                200
+        );
+        assertThat(webhookResponse.path("success").asBoolean()).isTrue();
+
+        assertThat(paymentRepository.findById(paymentId).orElseThrow().getStatus()).isEqualTo(PaymentStatus.PAID);
+        assertThat(subscriptionRepository.findById(subscriptionId).orElseThrow().getStatus())
+                .isEqualTo(fpt.sportcentermanagement.common.enums.SubscriptionStatus.ACTIVE);
+        assertThat(invoiceRepository.findByPaymentId(paymentId)).isPresent();
+    }
+
     private void assertSupportRequestWorkflow(String memberToken, String managerToken) throws Exception {
         JsonNode created = exchange(
                 HttpMethod.POST,

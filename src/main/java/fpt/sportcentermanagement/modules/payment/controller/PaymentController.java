@@ -7,7 +7,7 @@ import fpt.sportcentermanagement.common.response.PagedResponse;
 import fpt.sportcentermanagement.modules.payment.dto.CancelPaymentRequest;
 import fpt.sportcentermanagement.modules.payment.dto.CreateOnlineCheckoutRequest;
 import fpt.sportcentermanagement.modules.payment.dto.PaymentResponse;
-import fpt.sportcentermanagement.modules.payment.dto.PayosWebhookRequest;
+import fpt.sportcentermanagement.modules.payment.dto.SePayWebhookRequest;
 import fpt.sportcentermanagement.modules.payment.dto.RecordOfflinePaymentRequest;
 import fpt.sportcentermanagement.modules.payment.service.PaymentService;
 import fpt.sportcentermanagement.security.UserPrincipal;
@@ -27,6 +27,7 @@ import org.springframework.web.bind.annotation.GetMapping;
 import org.springframework.web.bind.annotation.PathVariable;
 import org.springframework.web.bind.annotation.PostMapping;
 import org.springframework.web.bind.annotation.RequestBody;
+import org.springframework.web.bind.annotation.RequestHeader;
 import org.springframework.web.bind.annotation.RequestMapping;
 import org.springframework.web.bind.annotation.RequestParam;
 import org.springframework.web.bind.annotation.RestController;
@@ -37,7 +38,7 @@ import java.util.Map;
 
 @RestController
 @RequestMapping("/api/v1/payments")
-@Tag(name = "Payments", description = "Cash, bank transfer, PayOS, payment history, and export")
+@Tag(name = "Payments", description = "Cash, bank transfer, SePay, payment history, and export")
 public class PaymentController {
 
     private final PaymentService paymentService;
@@ -81,7 +82,7 @@ public class PaymentController {
 
     @PostMapping("/online/checkout")
     @PreAuthorize("hasRole('MEMBER')")
-    @Operation(summary = "Create or replay an idempotent PayOS checkout")
+    @Operation(summary = "Create or replay an idempotent SePay QR checkout")
     public ResponseEntity<ApiResponse<PaymentResponse>> createOnlineCheckout(
             @AuthenticationPrincipal UserPrincipal principal,
             @Valid @RequestBody CreateOnlineCheckoutRequest request) {
@@ -110,11 +111,13 @@ public class PaymentController {
                 .body(ApiResponse.created("Payment recorded successfully", payment));
     }
 
-    @PostMapping("/payos/webhook")
-    @Operation(summary = "Verify and process a PayOS payment webhook")
-    public ResponseEntity<Map<String, String>> payosWebhook(@RequestBody PayosWebhookRequest request) {
-        paymentService.processPayosWebhook(request);
-        return ResponseEntity.ok(Map.of("code", "00", "desc", "success"));
+    @PostMapping("/sepay/webhook")
+    @Operation(summary = "Verify and process a SePay payment webhook")
+    public ResponseEntity<Map<String, Object>> sepayWebhook(
+            @RequestHeader(value = "Authorization", required = false) String authorization,
+            @RequestBody SePayWebhookRequest request) {
+        paymentService.processSepayWebhook(request, authorization);
+        return ResponseEntity.ok(Map.of("success", true));
     }
 
     @PostMapping("/{paymentId}/cancel")
