@@ -45,9 +45,12 @@ class PaymentApiPostgresTest extends PostgresApiTestSupport {
     void offlinePaymentIsIdempotentIssuesInvoiceUpdatesSubscriptionAndNotifiesMember() throws Exception {
         String memberEmail = uniqueEmail("billing-member");
         registerMember(memberEmail);
+        verifyUserEmail(memberEmail);
         String memberToken = login(memberEmail, PASSWORD);
         var manager = createUser(UserRole.MANAGER, uniqueEmail("billing-manager"));
         String managerToken = login(manager.getEmail(), PASSWORD);
+        var receptionist = createUser(UserRole.RECEPTIONIST, uniqueEmail("billing-receptionist"));
+        String receptionistToken = login(receptionist.getEmail(), PASSWORD);
         var membershipPackage = createPackage();
 
         JsonNode pendingSubscription = exchange(
@@ -65,10 +68,18 @@ class PaymentApiPostgresTest extends PostgresApiTestSupport {
                 "paymentMethod", "CASH",
                 "idempotencyKey", "offline-" + java.util.UUID.randomUUID()
         );
-        JsonNode payment = exchange(
+        // BR29: Manager is forbidden from recording counter/offline payments
+        exchange(
                 HttpMethod.POST,
                 "/api/v1/payments/offline",
                 managerToken,
+                paymentRequest,
+                403
+        );
+        JsonNode payment = exchange(
+                HttpMethod.POST,
+                "/api/v1/payments/offline",
+                receptionistToken,
                 paymentRequest,
                 201
         ).path("data");
@@ -78,7 +89,7 @@ class PaymentApiPostgresTest extends PostgresApiTestSupport {
         JsonNode replay = exchange(
                 HttpMethod.POST,
                 "/api/v1/payments/offline",
-                managerToken,
+                receptionistToken,
                 paymentRequest,
                 201
         ).path("data");
@@ -149,6 +160,7 @@ class PaymentApiPostgresTest extends PostgresApiTestSupport {
     void sepayOnlineCheckoutAndWebhookActivatesSubscriptionAndIssuesInvoice() throws Exception {
         String memberEmail = uniqueEmail("sepay-member");
         registerMember(memberEmail);
+        verifyUserEmail(memberEmail);
         String memberToken = login(memberEmail, PASSWORD);
         var membershipPackage = createPackage();
 
@@ -213,6 +225,7 @@ class PaymentApiPostgresTest extends PostgresApiTestSupport {
     void memberCanCancelPendingSubscriptionWithPendingSepayPaymentAndPurchaseAnother() throws Exception {
         String memberEmail = uniqueEmail("cancel-sub-member");
         registerMember(memberEmail);
+        verifyUserEmail(memberEmail);
         String memberToken = login(memberEmail, PASSWORD);
         var pkg1 = createPackage();
         var pkg2 = createPackage();
@@ -259,9 +272,10 @@ class PaymentApiPostgresTest extends PostgresApiTestSupport {
     void sepayWebhookEdgeCasesWrongAmountReplayAndLateWebhookReconciliation() throws Exception {
         String memberEmail = uniqueEmail("sepay-edge-member");
         registerMember(memberEmail);
+        verifyUserEmail(memberEmail);
         String memberToken = login(memberEmail, PASSWORD);
-        var manager = createUser(UserRole.MANAGER, uniqueEmail("sepay-edge-mgr"));
-        String managerToken = login(manager.getEmail(), PASSWORD);
+        var receptionist = createUser(UserRole.RECEPTIONIST, uniqueEmail("sepay-edge-recep"));
+        String receptionistToken = login(receptionist.getEmail(), PASSWORD);
         var pkg = createPackage();
 
         long subId = exchange(
@@ -330,7 +344,7 @@ class PaymentApiPostgresTest extends PostgresApiTestSupport {
         exchange(
                 HttpMethod.POST,
                 "/api/v1/payments/offline",
-                managerToken,
+                receptionistToken,
                 Map.of(
                         "subscriptionId", subId,
                         "paymentMethod", "CASH",

@@ -137,6 +137,16 @@ class AuthServiceTest {
                 .isEqualTo(HttpStatus.FORBIDDEN);
 
         activeUser.setAccountStatus(AccountStatus.ACTIVE);
+        activeUser.setEmailVerifiedAt(null);
+        assertThatThrownBy(() -> authService.login(new LoginRequest("user@example.com", "Secret@123")))
+                .isInstanceOf(BusinessException.class)
+                .satisfies(e -> {
+                    BusinessException be = (BusinessException) e;
+                    assertThat(be.getStatus()).isEqualTo(HttpStatus.FORBIDDEN);
+                    assertThat(be.getMessage()).contains("not verified");
+                });
+
+        activeUser.setEmailVerifiedAt(Instant.now());
         activeUser.softDelete(Instant.now());
         assertThatThrownBy(() -> authService.login(new LoginRequest("user@example.com", "Secret@123")))
                 .isInstanceOf(BusinessException.class)
@@ -230,6 +240,7 @@ class AuthServiceTest {
         user.setFullName("Test User");
         user.setRole(UserRole.MEMBER);
         user.setAccountStatus(AccountStatus.ACTIVE);
+        user.setEmailVerifiedAt(Instant.now());
         return user;
     }
 }

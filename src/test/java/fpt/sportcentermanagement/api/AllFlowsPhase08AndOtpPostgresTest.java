@@ -38,11 +38,15 @@ class AllFlowsPhase08AndOtpPostgresTest extends PostgresApiTestSupport {
 
     @Test
     void emailOtpAttendanceTrainingAndAiCoachAuthorizationWorkEndToEnd() throws Exception {
-        // 1. Register + Email OTP token persisted + verified
+        // 1. Register + Email OTP token persisted + login blocked until verified
         String email = uniqueEmail("otp-member");
         String memberIdStr = registerMember(email);
         long memberId = Long.parseLong(memberIdStr);
-        String memberToken = login(email, PASSWORD);
+        exchange(
+                HttpMethod.POST, "/api/v1/auth/login", null,
+                Map.of("email", email, "password", PASSWORD),
+                403
+        );
 
         exchange(
                 HttpMethod.POST, "/api/v1/auth/otp/send", null,
@@ -73,6 +77,7 @@ class AllFlowsPhase08AndOtpPostgresTest extends PostgresApiTestSupport {
         ).path("data");
         assertThat(verifyRes.path("verified").asBoolean()).isTrue();
         assertThat(userRepository.findById(memberId).orElseThrow().isEmailVerified()).isTrue();
+        String memberToken = login(email, PASSWORD);
 
         // 2. Setup Manager, Coach, Discipline, Room, Class, Session & Booking
         User manager = createUser(UserRole.MANAGER, uniqueEmail("p8-mgr"));

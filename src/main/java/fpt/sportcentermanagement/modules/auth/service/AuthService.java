@@ -102,6 +102,7 @@ public class AuthService {
         }
 
         assertActiveAccount(user);
+        assertEmailVerified(user);
         user.setLastLoginAt(Instant.now());
         User saved = userRepository.save(user);
         log.info("User logged in userId={} role={}", saved.getId(), saved.getRole());
@@ -237,6 +238,15 @@ public class AuthService {
         }
         if (user.getAccountStatus() == AccountStatus.INACTIVE) {
             throw new BusinessException(HttpStatus.FORBIDDEN, "Account is inactive");
+        }
+    }
+
+    private void assertEmailVerified(User user) {
+        if (!user.isEmailVerified()) {
+            throw new BusinessException(
+                    HttpStatus.FORBIDDEN,
+                    "Email is not verified. Please verify your email with OTP before logging in"
+            );
         }
     }
 }

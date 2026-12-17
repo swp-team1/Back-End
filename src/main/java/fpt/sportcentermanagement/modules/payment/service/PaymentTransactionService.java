@@ -213,21 +213,39 @@ public class PaymentTransactionService {
             throw new BusinessException(HttpStatus.CONFLICT, "SePay transaction reference was already used");
         }
 
+        Instant now = Instant.now();
         boolean paymentClosed = payment.getStatus() != PaymentStatus.PENDING;
+        boolean paymentExpired = payment.getExpiresAt() != null && !payment.getExpiresAt().isAfter(now);
+        boolean subscriptionNeedsReconciliation = paymentRepository.existsBySubscriptionIdAndStatus(
+                subscription.getId(),
+                PaymentStatus.RECONCILIATION_REQUIRED
+        );
         boolean subscriptionAlreadyHandled = subscription.getStatus() != SubscriptionStatus.PENDING_PAYMENT
-                || paymentRepository.existsBySubscriptionIdAndStatus(subscription.getId(), PaymentStatus.PAID);
-        if (paymentClosed || subscriptionAlreadyHandled) {
+                || paymentRepository.existsBySubscriptionIdAndStatus(subscription.getId(), PaymentStatus.PAID)
+                || subscriptionNeedsReconciliation;
+        if (paymentClosed || paymentExpired || subscriptionAlreadyHandled) {
             log.warn(
-                    "Ignored late SePay confirmation paymentId={} subscriptionId={} paymentStatus={} subscriptionStatus={}",
+                    "Ignored late/conflicting SePay confirmation paymentId={} subscriptionId={} paymentStatus={} expired={} subscriptionStatus={} reconciliationRequired={}",
                     payment.getId(),
                     subscription.getId(),
                     payment.getStatus(),
-                    subscription.getStatus()
+                    paymentExpired,
+                    subscription.getStatus(),
+                    subscriptionNeedsReconciliation
             );
             payment.setStatus(PaymentStatus.RECONCILIATION_REQUIRED);
             String lateNote = "Late SePay confirmation received; refund required";
             boolean alreadyNotified = payment.getFailureReason() != null
                     && payment.getFailureReason().contains(lateNote);
+            if (paymentExpired) {
+                payment.setFailureReason(appendFailureNote(payment.getFailureReason(), "Payment expired"));
+            }
+            if (subscriptionNeedsReconciliation) {
+                payment.setFailureReason(appendFailureNote(
+                        payment.getFailureReason(),
+                        "Subscription has another payment requiring reconciliation"
+                ));
+            }
             payment.setFailureReason(appendFailureNote(payment.getFailureReason(), lateNote));
             if (bankReference != null) {
                 payment.setTransactionReference(bankReference);
@@ -258,7 +276,7 @@ public class PaymentTransactionService {
             payment.setProvider(PaymentProvider.SEPAY);
         }
         payment.setStatus(PaymentStatus.PAID);
-        payment.setPaidAt(Instant.now());
+        payment.setPaidAt(now);
         if (bankReference != null) {
             payment.setTransactionReference(bankReference);
         }

@@ -101,8 +101,8 @@ public class PaymentController {
     }
 
     @PostMapping("/offline")
-    @PreAuthorize("hasAnyRole('MANAGER', 'RECEPTIONIST')")
-    @Operation(summary = "Record an idempotent cash or bank-transfer payment")
+    @PreAuthorize("hasRole('RECEPTIONIST')")
+    @Operation(summary = "Record an idempotent cash or bank-transfer payment (RECEPTIONIST only)")
     public ResponseEntity<ApiResponse<PaymentResponse>> recordOfflinePayment(
             @AuthenticationPrincipal UserPrincipal principal,
             @Valid @RequestBody RecordOfflinePaymentRequest request) {

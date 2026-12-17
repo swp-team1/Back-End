@@ -154,7 +154,14 @@ abstract class PostgresApiTestSupport {
         user.setFullName("Harness " + role.name());
         user.setRole(role);
         user.setAccountStatus(AccountStatus.ACTIVE);
+        user.setEmailVerifiedAt(java.time.Instant.now());
         return userRepository.saveAndFlush(user);
+    }
+
+    protected void verifyUserEmail(String email) {
+        User user = userRepository.findByEmailIgnoreCase(email).orElseThrow();
+        user.setEmailVerifiedAt(java.time.Instant.now());
+        userRepository.saveAndFlush(user);
     }
 
     protected MembershipPackage createPackage() {

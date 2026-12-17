@@ -157,6 +157,7 @@ public class UserService {
         user.setPhone(request.phone() != null ? request.phone().trim() : null);
         user.setRole(request.role());
         user.setAccountStatus(request.accountStatus() != null ? request.accountStatus() : AccountStatus.ACTIVE);
+        user.setEmailVerifiedAt(Instant.now());
 
         User saved = userRepository.save(user);
 

@@ -21,6 +21,14 @@ class AuthApiPostgresTest extends PostgresApiTestSupport {
         String email = uniqueEmail("auth");
 
         String memberId = registerMember(email);
+        exchange(
+                HttpMethod.POST,
+                "/api/v1/auth/login",
+                null,
+                java.util.Map.of("email", email, "password", PASSWORD),
+                403
+        );
+        verifyUserEmail(email);
         String accessToken = login(email, PASSWORD);
 
         assertThat(memberId).isNotBlank();

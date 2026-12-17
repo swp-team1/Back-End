@@ -355,6 +355,96 @@ class PaymentTransactionServiceTest {
                 .hasMessageContaining("amount does not match");
     }
 
+    @Test
+    void sepayWebhookMarksReconciliationWhenAnotherPaymentOnSubscriptionNeedsReconciliation() {
+        User member = user(8L);
+        MemberSubscription subscription = subscription(21L, member);
+        Payment newPendingPayment = new Payment();
+        newPendingPayment.setId(43L);
+        newPendingPayment.setSubscription(subscription);
+        newPendingPayment.setMethod(PaymentMethod.ONLINE);
+        newPendingPayment.setProvider(PaymentProvider.SEPAY);
+        newPendingPayment.setStatus(PaymentStatus.PENDING);
+        newPendingPayment.setAmount(new BigDecimal("120000.00"));
+        newPendingPayment.setExpiresAt(Instant.now().plusSeconds(600));
+        newPendingPayment.setTransactionReference("DH43");
+
+        SePayWebhookRequest webhook = new SePayWebhookRequest(
+                9007L, "MBBank", "2026-12-17 14:00:00", "0123456789", "DH43",
+                "Thanh toan DH43", "in", new BigDecimal("120000"), null, null, "FT2635000043", ""
+        );
+        when(sepayGateway.verifyWebhook("Apikey valid-key")).thenReturn(true);
+        when(sepayGateway.extractPaymentId(webhook)).thenReturn(Optional.of(43L));
+        when(sepayGateway.resolveBankReference(webhook)).thenReturn("FT2635000043");
+        when(paymentRepository.findSubscriptionIdById(43L)).thenReturn(Optional.of(21L));
+        when(subscriptionRepository.findByIdForUpdate(21L)).thenReturn(Optional.of(subscription));
+        when(paymentRepository.findByIdForUpdate(43L)).thenReturn(Optional.of(newPendingPayment));
+        when(paymentRepository.existsByTransactionReferenceAndIdNot("FT2635000043", 43L)).thenReturn(false);
+        when(paymentRepository.existsBySubscriptionIdAndStatus(21L, PaymentStatus.PAID)).thenReturn(false);
+        when(paymentRepository.existsBySubscriptionIdAndStatus(21L, PaymentStatus.RECONCILIATION_REQUIRED))
+                .thenReturn(true);
+        when(paymentRepository.save(any(Payment.class))).thenAnswer(invocation -> invocation.getArgument(0));
+
+        transactionService.processSepayWebhook(webhook, "Apikey valid-key");
+
+        assertThat(newPendingPayment.getStatus()).isEqualTo(PaymentStatus.RECONCILIATION_REQUIRED);
+        assertThat(newPendingPayment.getPaidAt()).isNull();
+        assertThat(newPendingPayment.getFailureReason()).contains("requiring reconciliation");
+        verify(memberSubscriptionService, never()).activateAfterSuccessfulPayment(anyLong(), any());
+        verify(invoiceService, never()).issueForPaidPayment(any());
+        verify(notificationService).createForRole(
+                eq(UserRole.MANAGER),
+                eq(NotificationType.PAYMENT_RECONCILIATION_REQUIRED),
+                any(),
+                any()
+        );
+    }
+
+    @Test
+    void sepayWebhookMarksReconciliationWhenPendingPaymentAlreadyExpired() {
+        User member = user(8L);
+        MemberSubscription subscription = subscription(21L, member);
+        Payment expiredPendingPayment = new Payment();
+        expiredPendingPayment.setId(44L);
+        expiredPendingPayment.setSubscription(subscription);
+        expiredPendingPayment.setMethod(PaymentMethod.ONLINE);
+        expiredPendingPayment.setProvider(PaymentProvider.SEPAY);
+        expiredPendingPayment.setStatus(PaymentStatus.PENDING);
+        expiredPendingPayment.setAmount(new BigDecimal("120000.00"));
+        expiredPendingPayment.setExpiresAt(Instant.now().minusSeconds(30));
+        expiredPendingPayment.setTransactionReference("DH44");
+
+        SePayWebhookRequest webhook = new SePayWebhookRequest(
+                9008L, "MBBank", "2026-12-17 14:20:00", "0123456789", "DH44",
+                "Thanh toan DH44", "in", new BigDecimal("120000"), null, null, "FT2635000044", ""
+        );
+        when(sepayGateway.verifyWebhook("Apikey valid-key")).thenReturn(true);
+        when(sepayGateway.extractPaymentId(webhook)).thenReturn(Optional.of(44L));
+        when(sepayGateway.resolveBankReference(webhook)).thenReturn("FT2635000044");
+        when(paymentRepository.findSubscriptionIdById(44L)).thenReturn(Optional.of(21L));
+        when(subscriptionRepository.findByIdForUpdate(21L)).thenReturn(Optional.of(subscription));
+        when(paymentRepository.findByIdForUpdate(44L)).thenReturn(Optional.of(expiredPendingPayment));
+        when(paymentRepository.existsByTransactionReferenceAndIdNot("FT2635000044", 44L)).thenReturn(false);
+        when(paymentRepository.existsBySubscriptionIdAndStatus(21L, PaymentStatus.PAID)).thenReturn(false);
+        when(paymentRepository.existsBySubscriptionIdAndStatus(21L, PaymentStatus.RECONCILIATION_REQUIRED))
+                .thenReturn(false);
+        when(paymentRepository.save(any(Payment.class))).thenAnswer(invocation -> invocation.getArgument(0));
+
+        transactionService.processSepayWebhook(webhook, "Apikey valid-key");
+
+        assertThat(expiredPendingPayment.getStatus()).isEqualTo(PaymentStatus.RECONCILIATION_REQUIRED);
+        assertThat(expiredPendingPayment.getPaidAt()).isNull();
+        assertThat(expiredPendingPayment.getFailureReason()).contains("Payment expired");
+        verify(memberSubscriptionService, never()).activateAfterSuccessfulPayment(anyLong(), any());
+        verify(invoiceService, never()).issueForPaidPayment(any());
+        verify(notificationService).createForRole(
+                eq(UserRole.MANAGER),
+                eq(NotificationType.PAYMENT_RECONCILIATION_REQUIRED),
+                any(),
+                any()
+        );
+    }
+
     private User user(Long id) {
         User u = new User();
         u.setId(id);

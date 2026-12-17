@@ -128,6 +128,16 @@ class AuthAndUserPostgresIntegrationTest {
                         .content(objectMapper.writeValueAsString(new RefreshTokenRequest(refreshToken2))))
                 .andExpect(status().isUnauthorized());
 
+        // Unverified self-registered member cannot log in until email is verified
+        mockMvc.perform(post("/api/v1/auth/login")
+                        .contentType(MediaType.APPLICATION_JSON)
+                        .content(objectMapper.writeValueAsString(new LoginRequest("member.flow@example.com", "Secret@123"))))
+                .andExpect(status().isForbidden());
+
+        User registeredMember = userRepository.findById(memberId).orElseThrow();
+        registeredMember.setEmailVerifiedAt(Instant.now());
+        userRepository.saveAndFlush(registeredMember);
+
         // Login again & logout cleanly
         MvcResult loginRes = mockMvc.perform(post("/api/v1/auth/login")
                         .contentType(MediaType.APPLICATION_JSON)
@@ -188,6 +198,7 @@ class AuthAndUserPostgresIntegrationTest {
         manager.setFullName("Center Manager");
         manager.setRole(UserRole.MANAGER);
         manager.setAccountStatus(AccountStatus.ACTIVE);
+        manager.setEmailVerifiedAt(Instant.now());
         manager = userRepository.save(manager);
 
         MvcResult mgrLogin = mockMvc.perform(post("/api/v1/auth/login")

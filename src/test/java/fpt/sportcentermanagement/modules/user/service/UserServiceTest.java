@@ -106,6 +106,10 @@ class UserServiceTest {
         assertThat(response.coachProfile()).isNotNull();
         assertThat(response.coachProfile().specialization()).isEqualTo("Boxing & Muay Thai");
 
+        ArgumentCaptor<User> userCaptor = ArgumentCaptor.forClass(User.class);
+        verify(userRepository).save(userCaptor.capture());
+        assertThat(userCaptor.getValue().isEmailVerified()).isTrue();
+
         ArgumentCaptor<AuditLog> auditCaptor = ArgumentCaptor.forClass(AuditLog.class);
         verify(auditLogRepository).save(auditCaptor.capture());
         assertThat(auditCaptor.getValue().getAction()).isEqualTo("USER_CREATED");

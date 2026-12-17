@@ -77,6 +77,7 @@ class MembershipSubscriptionApiPostgresTest extends PostgresApiTestSupport {
 
         String memberEmail = uniqueEmail("subscription-member");
         long memberId = Long.parseLong(registerMember(memberEmail));
+        verifyUserEmail(memberEmail);
         String memberToken = login(memberEmail, PASSWORD);
         JsonNode purchaseResponse = exchange(
                 HttpMethod.POST,
