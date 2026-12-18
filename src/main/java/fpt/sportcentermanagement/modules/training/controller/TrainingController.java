@@ -4,6 +4,7 @@ import fpt.sportcentermanagement.common.response.ApiResponse;
 import fpt.sportcentermanagement.modules.training.dto.CreateTrainingAssignmentRequest;
 import fpt.sportcentermanagement.modules.training.dto.CreateTrainingRecordRequest;
 import fpt.sportcentermanagement.modules.training.dto.TrainingAssignmentResponse;
+import fpt.sportcentermanagement.modules.training.dto.TrainingMemberOptionResponse;
 import fpt.sportcentermanagement.modules.training.dto.TrainingPlanRequest;
 import fpt.sportcentermanagement.modules.training.dto.TrainingPlanResponse;
 import fpt.sportcentermanagement.modules.training.dto.TrainingRecordResponse;
@@ -25,6 +26,7 @@ import org.springframework.web.bind.annotation.PostMapping;
 import org.springframework.web.bind.annotation.PutMapping;
 import org.springframework.web.bind.annotation.RequestBody;
 import org.springframework.web.bind.annotation.RequestMapping;
+import org.springframework.web.bind.annotation.RequestParam;
 import org.springframework.web.bind.annotation.RestController;
 
 import java.util.List;
@@ -38,6 +40,16 @@ public class TrainingController {
 
     public TrainingController(TrainingService trainingService) {
         this.trainingService = trainingService;
+    }
+
+    @GetMapping("/members")
+    @PreAuthorize("hasRole('COACH')")
+    public ResponseEntity<ApiResponse<List<TrainingMemberOptionResponse>>> listSelectableMembers(
+            @AuthenticationPrincipal UserPrincipal principal,
+            @RequestParam(required = false) Long sportClassId) {
+        return ResponseEntity.ok(ApiResponse.success(
+                trainingService.listSelectableMembers(principal.getId(), sportClassId)
+        ));
     }
 
     @PostMapping("/plans")

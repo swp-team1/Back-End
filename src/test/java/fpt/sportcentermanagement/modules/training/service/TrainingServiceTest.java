@@ -1,10 +1,13 @@
 package fpt.sportcentermanagement.modules.training.service;
 
+import fpt.sportcentermanagement.common.enums.AccountStatus;
+import fpt.sportcentermanagement.common.enums.BookingStatus;
 import fpt.sportcentermanagement.common.enums.TrainingAssignmentStatus;
 import fpt.sportcentermanagement.common.enums.TrainingPlanStatus;
 import fpt.sportcentermanagement.common.enums.UserRole;
 import fpt.sportcentermanagement.common.exception.BusinessException;
 import fpt.sportcentermanagement.modules.booking.repository.ClassBookingRepository;
+import fpt.sportcentermanagement.modules.classmanagement.entity.SportClass;
 import fpt.sportcentermanagement.modules.classmanagement.repository.ClassSessionRepository;
 import fpt.sportcentermanagement.modules.classmanagement.repository.SportClassRepository;
 import fpt.sportcentermanagement.modules.training.dto.TrainingPlanRequest;
@@ -132,6 +135,47 @@ class TrainingServiceTest {
         assertThat(response.status()).isEqualTo(TrainingPlanStatus.ACTIVE);
         assertThatThrownBy(() -> service.updatePlanStatus(1L, 30L, TrainingPlanStatus.DRAFT))
                 .isInstanceOf(BusinessException.class);
+    }
+
+    @Test
+    void coachCanListAllActiveMembersWhenNoClassFilter() {
+        User coach = user(1L, UserRole.COACH);
+        User m2 = user(20L, UserRole.MEMBER);
+        m2.setFullName("Trần Bình");
+        User m1 = user(5L, UserRole.MEMBER);
+        m1.setFullName("An Nguyễn");
+        when(userRepository.findByIdAndDeletedAtIsNull(1L)).thenReturn(Optional.of(coach));
+        when(userRepository.findByRoleAndAccountStatusAndDeletedAtIsNull(UserRole.MEMBER, AccountStatus.ACTIVE))
+                .thenReturn(java.util.List.of(m2, m1));
+
+        var result = service.listSelectableMembers(1L, null);
+
+        assertThat(result).extracting(r -> r.id()).containsExactly(5L, 20L);
+        assertThat(result).extracting(r -> r.fullName()).containsExactly("An Nguyễn", "Trần Bình");
+    }
+
+    @Test
+    void coachCanListEnrolledMembersForAssignedClassAndRejectsUnassignedClass() {
+        User coach = user(1L, UserRole.COACH);
+        SportClass sc = new SportClass();
+        sc.setId(9L);
+        sc.setIsActive(Boolean.TRUE);
+        User m = user(4L, UserRole.MEMBER);
+        m.setFullName("Lê Hoàng Nam");
+        when(userRepository.findByIdAndDeletedAtIsNull(1L)).thenReturn(Optional.of(coach));
+        when(sportClassRepository.findById(9L)).thenReturn(Optional.of(sc));
+        when(sessionRepository.hasCoachForSportClass(9L, 1L)).thenReturn(true);
+        when(bookingRepository.findDistinctMembersBySportClassAndStatus(9L, BookingStatus.CONFIRMED))
+                .thenReturn(java.util.List.of(m));
+
+        var enrolled = service.listSelectableMembers(1L, 9L);
+        assertThat(enrolled).hasSize(1);
+        assertThat(enrolled.get(0).id()).isEqualTo(4L);
+
+        when(sessionRepository.hasCoachForSportClass(9L, 1L)).thenReturn(false);
+        assertThatThrownBy(() -> service.listSelectableMembers(1L, 9L))
+                .isInstanceOf(BusinessException.class)
+                .hasMessageContaining("not assigned");
     }
 
     private User user(Long id, UserRole role) {

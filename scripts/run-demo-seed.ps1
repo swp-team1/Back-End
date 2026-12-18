@@ -23,9 +23,19 @@ Write-Host "Applying full demo seed to $ContainerName/$Database..." -ForegroundC
 if ($DemoDate) {
     Write-Host "Pinned DemoDate: $DemoDate" -ForegroundColor Yellow
 }
-Get-Content -Path $sqlFile -Raw -Encoding UTF8 | docker exec -i $ContainerName psql -v ON_ERROR_STOP=1 -v demo_date="$DemoDate" -U $Username -d $Database
+$containerSqlPath = "/tmp/seed-demo-all-scenarios.sql"
+docker cp $sqlFile "${ContainerName}:${containerSqlPath}"
 if ($LASTEXITCODE -ne 0) {
-    throw "Seed execution failed with exit code $LASTEXITCODE"
+    throw "Failed to copy seed SQL file into container '$ContainerName'"
+}
+
+try {
+    docker exec -e PGCLIENTENCODING=UTF8 $ContainerName psql -v ON_ERROR_STOP=1 -v demo_date="$DemoDate" -U $Username -d $Database -f $containerSqlPath
+    if ($LASTEXITCODE -ne 0) {
+        throw "Seed execution failed with exit code $LASTEXITCODE"
+    }
+} finally {
+    docker exec $ContainerName rm -f $containerSqlPath 2>$null | Out-Null
 }
 
 Write-Host ""

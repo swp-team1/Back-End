@@ -2,6 +2,7 @@ package fpt.sportcentermanagement.modules.booking.repository;
 
 import fpt.sportcentermanagement.common.enums.BookingStatus;
 import fpt.sportcentermanagement.modules.booking.entity.ClassBooking;
+import fpt.sportcentermanagement.modules.user.entity.User;
 import jakarta.persistence.LockModeType;
 import org.springframework.data.jpa.repository.EntityGraph;
 import org.springframework.data.jpa.repository.JpaRepository;
@@ -75,6 +76,22 @@ public interface ClassBookingRepository extends JpaRepository<ClassBooking, Long
     boolean hasActiveBookingForClass(
             @Param("sportClassId") Long sportClassId,
             @Param("memberId") Long memberId,
+            @Param("status") BookingStatus status
+    );
+
+    @Query("""
+            select distinct booking.member
+            from ClassBooking booking
+            where booking.classSession.sportClass.id = :sportClassId
+              and booking.status = :status
+              and booking.deletedAt is null
+              and booking.classSession.deletedAt is null
+              and booking.member.deletedAt is null
+              and booking.member.role = fpt.sportcentermanagement.common.enums.UserRole.MEMBER
+            order by booking.member.fullName asc, booking.member.id asc
+            """)
+    List<User> findDistinctMembersBySportClassAndStatus(
+            @Param("sportClassId") Long sportClassId,
             @Param("status") BookingStatus status
     );
 

@@ -1,5 +1,6 @@
 package fpt.sportcentermanagement.modules.training.service;
 
+import fpt.sportcentermanagement.common.enums.AccountStatus;
 import fpt.sportcentermanagement.common.enums.BookingStatus;
 import fpt.sportcentermanagement.common.enums.TrainingAssignmentStatus;
 import fpt.sportcentermanagement.common.enums.TrainingPlanStatus;
@@ -14,6 +15,7 @@ import fpt.sportcentermanagement.modules.classmanagement.repository.SportClassRe
 import fpt.sportcentermanagement.modules.training.dto.CreateTrainingAssignmentRequest;
 import fpt.sportcentermanagement.modules.training.dto.CreateTrainingRecordRequest;
 import fpt.sportcentermanagement.modules.training.dto.TrainingAssignmentResponse;
+import fpt.sportcentermanagement.modules.training.dto.TrainingMemberOptionResponse;
 import fpt.sportcentermanagement.modules.training.dto.TrainingPlanRequest;
 import fpt.sportcentermanagement.modules.training.dto.TrainingPlanResponse;
 import fpt.sportcentermanagement.modules.training.dto.TrainingRecordResponse;
@@ -31,6 +33,7 @@ import org.springframework.transaction.annotation.Transactional;
 
 import java.time.Instant;
 import java.time.LocalDate;
+import java.util.Comparator;
 import java.util.List;
 
 @Service
@@ -59,6 +62,28 @@ public class TrainingService {
         this.sportClassRepository = sportClassRepository;
         this.sessionRepository = sessionRepository;
         this.bookingRepository = bookingRepository;
+    }
+
+    @Transactional(readOnly = true)
+    public List<TrainingMemberOptionResponse> listSelectableMembers(Long coachId, Long sportClassId) {
+        getCoach(coachId);
+        if (sportClassId != null) {
+            getSportClass(sportClassId);
+            if (!sessionRepository.hasCoachForSportClass(sportClassId, coachId)) {
+                throw new BusinessException(HttpStatus.FORBIDDEN, "Coach is not assigned to the target sport class");
+            }
+            return bookingRepository.findDistinctMembersBySportClassAndStatus(sportClassId, BookingStatus.CONFIRMED)
+                    .stream()
+                    .map(TrainingMemberOptionResponse::from)
+                    .toList();
+        }
+        return userRepository.findByRoleAndAccountStatusAndDeletedAtIsNull(UserRole.MEMBER, AccountStatus.ACTIVE)
+                .stream()
+                .sorted(Comparator
+                        .comparing((User u) -> u.getFullName() == null ? "" : u.getFullName(), String.CASE_INSENSITIVE_ORDER)
+                        .thenComparing(User::getId))
+                .map(TrainingMemberOptionResponse::from)
+                .toList();
     }
 
     @Transactional
