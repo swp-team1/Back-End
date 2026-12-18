@@ -52,7 +52,9 @@ class RoomServiceTest {
         room.setIsActive(true);
 
         when(roomRepository.findByIdForUpdateAndDeletedAtIsNull(1L)).thenReturn(Optional.of(room));
-        when(roomRepository.existsByNameIgnoreCaseAndIdNot("Studio A", 1L)).thenReturn(false);
+        org.mockito.Mockito.lenient()
+                .when(roomRepository.existsByNameIgnoreCaseAndIdNot("Studio A", 1L))
+                .thenReturn(false);
     }
 
     @Test
@@ -84,6 +86,20 @@ class RoomServiceTest {
 
         assertThat(response.capacity()).isEqualTo(10);
         verify(roomRepository).save(room);
+    }
+
+    @Test
+    void rejectsDeletingRoomWithUpcomingScheduledSessions() {
+        ClassSession upcoming = session(10L, LocalDate.now(CENTER_ZONE).plusDays(1), LocalTime.of(10, 0), 10);
+        when(sessionRepository.findUpcomingSessionsForRoomForUpdate(
+                1L, ClassSessionStatus.SCHEDULED, LocalDate.now(CENTER_ZONE)
+        )).thenReturn(List.of(upcoming));
+
+        assertThatThrownBy(() -> service.delete(1L))
+                .isInstanceOfSatisfying(BusinessException.class, ex ->
+                        assertThat(ex.getStatus()).isEqualTo(HttpStatus.CONFLICT));
+
+        verify(roomRepository, never()).save(any(Room.class));
     }
 
     private ClassSession session(Long id, LocalDate date, LocalTime start, int capacity) {

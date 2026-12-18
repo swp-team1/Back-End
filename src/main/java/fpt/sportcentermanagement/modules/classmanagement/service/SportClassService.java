@@ -136,7 +136,22 @@ public class SportClassService {
 
     @Transactional
     public void delete(Long id) {
-        SportClass sportClass = findActive(id);
+        SportClass sportClass = sportClassRepository.findByIdForUpdateAndDeletedAtIsNull(id)
+                .orElseThrow(() -> new ResourceNotFoundException("Sport class", id));
+        LocalDateTime now = LocalDateTime.now(centerZone);
+        List<ClassSession> upcomingSessions = sessionRepository.findUpcomingSessionsForSportClassForUpdate(
+                id,
+                ClassSessionStatus.SCHEDULED,
+                now.toLocalDate()
+        );
+        for (ClassSession session : upcomingSessions) {
+            if (LocalDateTime.of(session.getSessionDate(), session.getStartTime()).isAfter(now)) {
+                throw new BusinessException(
+                        HttpStatus.CONFLICT,
+                        "Cannot delete sport class with upcoming scheduled session " + session.getId()
+                );
+            }
+        }
         sportClass.setIsActive(Boolean.FALSE);
         sportClass.softDelete(Instant.now());
         sportClassRepository.save(sportClass);

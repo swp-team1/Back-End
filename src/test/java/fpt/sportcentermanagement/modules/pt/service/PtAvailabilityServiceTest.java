@@ -127,6 +127,23 @@ class PtAvailabilityServiceTest {
                 .hasMessageContaining("confirmed PT");
     }
 
+    @Test
+    void rejectsAvailabilityWindowEndingInThePastToday() {
+        User coach = coach(1L);
+        when(userRepository.findByIdForUpdateAndDeletedAtIsNull(1L)).thenReturn(Optional.of(coach));
+        LocalDate today = LocalDate.now(java.time.ZoneId.of("Asia/Ho_Chi_Minh"));
+        LocalTime now = LocalTime.now(java.time.ZoneId.of("Asia/Ho_Chi_Minh"));
+        if (now.getHour() >= 1) {
+            assertThatThrownBy(() -> service.create(
+                    1L,
+                    UserRole.COACH,
+                    new AvailabilityRequest(null, today, LocalTime.of(0, 0), LocalTime.of(0, 15))
+            ))
+                    .isInstanceOf(BusinessException.class)
+                    .hasMessageContaining("past");
+        }
+    }
+
     private User coach(Long id) {
         User u = new User();
         u.setId(id);

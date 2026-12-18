@@ -138,15 +138,11 @@ public class BookingService {
         }
         ClassSession session = classSessionRepository.findByIdForUpdate(classSessionId)
                 .orElseThrow(() -> new ResourceNotFoundException("Class session", classSessionId));
-        MemberSubscription subscription = subscriptionRepository.findValidGroupSubscriptionsForBooking(
-                        memberId, SubscriptionStatus.ACTIVE, session.getSessionDate())
-                .stream()
-                .findFirst()
-                .orElseThrow(() -> new BusinessException(
-                        HttpStatus.CONFLICT,
-                        "No active group-class subscription is valid on the class session date"
-                ));
-        if (subscription.getStatus() != SubscriptionStatus.ACTIVE) {
+        MemberSubscription subscription = resolveGroupSubscriptionForBooking(
+                memberId, subscriptionId, session.getSessionDate()
+        );
+        if (subscription.getStatus() != SubscriptionStatus.ACTIVE
+                && subscription.getStatus() != SubscriptionStatus.SCHEDULED) {
             throw new BusinessException(HttpStatus.CONFLICT, "Subscription is not active");
         }
         if (subscription.getPackageTypeAtPurchase() != null
@@ -296,5 +292,33 @@ public class BookingService {
         booking.setCancellationReason(reason != null && !reason.isBlank() ? reason.trim() : null);
 
         return BookingResponse.from(bookingRepository.save(booking));
+    }
+
+    private MemberSubscription resolveGroupSubscriptionForBooking(
+            Long memberId,
+            Long subscriptionId,
+            java.time.LocalDate sessionDate) {
+        if (subscriptionId != null) {
+            MemberSubscription explicit = subscriptionRepository.findByIdForUpdate(subscriptionId)
+                    .orElseThrow(() -> new ResourceNotFoundException("Subscription", subscriptionId));
+            if (!Objects.equals(explicit.getMember().getId(), memberId)) {
+                throw new ResourceNotFoundException("Subscription", subscriptionId);
+            }
+            return explicit;
+        }
+        List<MemberSubscription> active = subscriptionRepository.findValidGroupSubscriptionsForBooking(
+                memberId, SubscriptionStatus.ACTIVE, sessionDate
+        );
+        if (!active.isEmpty()) {
+            return active.get(0);
+        }
+        return subscriptionRepository.findValidGroupSubscriptionsForBooking(
+                        memberId, SubscriptionStatus.SCHEDULED, sessionDate
+                ).stream()
+                .findFirst()
+                .orElseThrow(() -> new BusinessException(
+                        HttpStatus.CONFLICT,
+                        "No active group-class subscription is valid on the class session date"
+                ));
     }
 }

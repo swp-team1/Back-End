@@ -85,10 +85,29 @@ public class RoomService {
 
     @Transactional
     public void delete(Long id) {
-        Room room = findActive(id);
+        Room room = roomRepository.findByIdForUpdateAndDeletedAtIsNull(id)
+                .orElseThrow(() -> new ResourceNotFoundException("Room", id));
+        assertNoUpcomingScheduledSessions(id);
         room.setIsActive(Boolean.FALSE);
         room.softDelete(Instant.now());
         roomRepository.save(room);
+    }
+
+    private void assertNoUpcomingScheduledSessions(Long roomId) {
+        LocalDateTime now = LocalDateTime.now(centerZone);
+        List<ClassSession> upcomingSessions = sessionRepository.findUpcomingSessionsForRoomForUpdate(
+                roomId,
+                ClassSessionStatus.SCHEDULED,
+                now.toLocalDate()
+        );
+        for (ClassSession session : upcomingSessions) {
+            if (LocalDateTime.of(session.getSessionDate(), session.getStartTime()).isAfter(now)) {
+                throw new BusinessException(
+                        HttpStatus.CONFLICT,
+                        "Cannot delete room with upcoming scheduled session " + session.getId()
+                );
+            }
+        }
     }
 
     private void assertCapacityFitsUpcomingSessions(Long roomId, int newCapacity) {

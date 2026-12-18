@@ -265,11 +265,15 @@ public class PtAvailabilityService {
     }
 
     private void validateWindow(LocalDate date, LocalTime start, LocalTime end) {
-        if (date.isBefore(LocalDate.now(centerZone))) {
+        LocalDateTime now = LocalDateTime.now(centerZone);
+        if (date.isBefore(now.toLocalDate())) {
             throw new BusinessException(HttpStatus.BAD_REQUEST, "Availability date must not be in the past");
         }
         if (!end.isAfter(start)) {
             throw new BusinessException(HttpStatus.BAD_REQUEST, "endTime must be after startTime");
+        }
+        if (!LocalDateTime.of(date, end).isAfter(now)) {
+            throw new BusinessException(HttpStatus.BAD_REQUEST, "Availability window must not be in the past");
         }
         if (!isOnGrid(start) || !isOnGrid(end)) {
             throw new BusinessException(

@@ -197,6 +197,31 @@ class ClassSessionServiceTest {
         lockOrder.verify(subscriptionRepository).findByIdForUpdate(SUBSCRIPTION_ID);
     }
 
+    @Test
+    void rejectsCreatingSessionInThePast() {
+        LocalDate yesterday = LocalDate.now(ZoneId.of("Asia/Ho_Chi_Minh")).minusDays(1);
+
+        assertThatThrownBy(() -> service.create(request(yesterday, ClassSessionStatus.SCHEDULED)))
+                .isInstanceOfSatisfying(BusinessException.class, exception -> {
+                    assertThat(exception.getStatus()).isEqualTo(HttpStatus.CONFLICT);
+                    assertThat(exception.getMessage()).contains("past");
+                });
+    }
+
+    @Test
+    void rejectsDeletingPastOrCompletedSessionWithoutRefundingBookings() {
+        session.setSessionDate(LocalDate.now(ZoneId.of("Asia/Ho_Chi_Minh")).minusDays(1));
+        session.setStatus(ClassSessionStatus.COMPLETED);
+        when(bookingRepository.findByClassSessionIdAndStatusAndDeletedAtIsNull(
+                SESSION_ID, BookingStatus.CONFIRMED
+        )).thenReturn(List.of());
+        when(sessionRepository.findByIdForUpdate(SESSION_ID)).thenReturn(Optional.of(session));
+
+        assertThatThrownBy(() -> service.delete(SESSION_ID, ACTOR_ID))
+                .isInstanceOfSatisfying(BusinessException.class, exception ->
+                        assertThat(exception.getStatus()).isEqualTo(HttpStatus.CONFLICT));
+    }
+
     private ClassSessionRequest request(LocalDate date, ClassSessionStatus status) {
         return new ClassSessionRequest(
                 10L,

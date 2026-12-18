@@ -172,6 +172,10 @@ public class ClassSessionService {
     @Transactional
     public ClassSessionResponse create(ClassSessionRequest request) {
         validateTimeRange(request.startTime(), request.endTime());
+        LocalDateTime requestedStart = LocalDateTime.of(request.sessionDate(), request.startTime());
+        if (!requestedStart.isAfter(LocalDateTime.now(centerZone))) {
+            throw new BusinessException(HttpStatus.CONFLICT, "Class sessions cannot be created in the past");
+        }
 
         lockUserRows(java.util.stream.Stream.of(request.coachId(), request.substituteCoachId())
                 .filter(Objects::nonNull)
@@ -398,6 +402,15 @@ public class ClassSessionService {
         lockConfirmedBookings(id);
         ClassSession session = sessionRepository.findByIdForUpdate(id)
                 .orElseThrow(() -> new ResourceNotFoundException("Class session", id));
+        LocalDateTime sessionStart = LocalDateTime.of(session.getSessionDate(), session.getStartTime());
+        if (session.getStatus() == ClassSessionStatus.COMPLETED
+                || !sessionStart.isAfter(LocalDateTime.now(centerZone))
+                || (attendanceRepository != null && attendanceRepository.existsByClassSessionId(id))) {
+            throw new BusinessException(
+                    HttpStatus.CONFLICT,
+                    "Past, started, or completed class sessions cannot be deleted"
+            );
+        }
         session.setStatus(ClassSessionStatus.CANCELLED);
         cancelConfirmedBookingsForSession(session, actorId, "Class session deleted");
         session.softDelete(Instant.now());

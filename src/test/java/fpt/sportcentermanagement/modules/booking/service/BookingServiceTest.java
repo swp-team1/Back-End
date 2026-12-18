@@ -115,6 +115,7 @@ class BookingServiceTest {
         subscription.setRemainingSessions(2);
 
         when(classSessionRepository.findByIdForUpdate(SESSION_ID)).thenReturn(Optional.of(session));
+        lenient().when(subscriptionRepository.findByIdForUpdate(SUBSCRIPTION_ID)).thenReturn(Optional.of(subscription));
         lenient().when(subscriptionRepository.findValidGroupSubscriptionsForBooking(
                 MEMBER_ID, SubscriptionStatus.ACTIVE, session.getSessionDate()
         )).thenReturn(List.of(subscription));
@@ -160,7 +161,7 @@ class BookingServiceTest {
 
         assertThatThrownBy(() -> bookingService.createBooking(
                 MEMBER_ID,
-                new CreateBookingRequest(SESSION_ID, SUBSCRIPTION_ID)
+                new CreateBookingRequest(SESSION_ID, null)
         )).isInstanceOfSatisfying(BusinessException.class, ex -> {
             assertThat(ex.getStatus()).isEqualTo(HttpStatus.CONFLICT);
             assertThat(ex.getMessage()).contains("overlaps");
@@ -191,7 +192,7 @@ class BookingServiceTest {
 
         assertThatThrownBy(() -> bookingService.createBookingForMemberByStaff(
                 99L,
-                new StaffCreateBookingRequest(MEMBER_ID, SESSION_ID, SUBSCRIPTION_ID)
+                new StaffCreateBookingRequest(MEMBER_ID, SESSION_ID, null)
         )).isInstanceOf(BusinessException.class);
 
         InOrder locks = inOrder(userRepository, classSessionRepository, subscriptionRepository);
@@ -250,7 +251,7 @@ class BookingServiceTest {
 
         assertThatThrownBy(() -> bookingService.createBooking(
                 MEMBER_ID,
-                new CreateBookingRequest(SESSION_ID, SUBSCRIPTION_ID)
+                new CreateBookingRequest(SESSION_ID, null)
         )).isInstanceOfSatisfying(BusinessException.class, ex -> {
             assertThat(ex.getStatus()).isEqualTo(HttpStatus.CONFLICT);
             assertThat(ex.getMessage()).contains("No active group-class subscription");
@@ -388,5 +389,35 @@ class BookingServiceTest {
                     assertThat(ex.getMessage()).contains("Personal training");
                 });
         verify(bookingRepository, never()).save(any());
+    }
+
+    @Test
+    void usesExplicitSubscriptionIdWhenProvidedAndAllowsScheduledGroupSubscriptionValidOnSessionDate() {
+        MemberSubscription scheduledSub = new MemberSubscription();
+        scheduledSub.setId(99L);
+        scheduledSub.setMember(subscription.getMember());
+        scheduledSub.setStatus(SubscriptionStatus.SCHEDULED);
+        scheduledSub.setPackageTypeAtPurchase(PackageType.GROUP_CLASS);
+        scheduledSub.setStartDate(LocalDate.now().plusDays(1));
+        scheduledSub.setEndDate(LocalDate.now().plusDays(30));
+        scheduledSub.setRemainingSessions(5);
+
+        when(subscriptionRepository.findByIdForUpdate(99L)).thenReturn(Optional.of(scheduledSub));
+        when(bookingRepository.existsByClassSessionIdAndMemberIdAndStatusAndDeletedAtIsNull(
+                SESSION_ID, MEMBER_ID, BookingStatus.CONFIRMED
+        )).thenReturn(false);
+        when(bookingRepository.save(any(ClassBooking.class))).thenAnswer(inv -> {
+            ClassBooking b = inv.getArgument(0);
+            b.setId(88L);
+            return b;
+        });
+
+        BookingResponse response = bookingService.createBooking(
+                MEMBER_ID, new CreateBookingRequest(SESSION_ID, 99L)
+        );
+
+        assertThat(response.subscriptionId()).isEqualTo(99L);
+        assertThat(scheduledSub.getRemainingSessions()).isEqualTo(4);
+        assertThat(subscription.getRemainingSessions()).isEqualTo(2);
     }
 }

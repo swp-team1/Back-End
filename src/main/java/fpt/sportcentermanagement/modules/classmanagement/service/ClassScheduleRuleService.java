@@ -18,12 +18,16 @@ import fpt.sportcentermanagement.modules.facility.entity.Room;
 import fpt.sportcentermanagement.modules.facility.repository.RoomRepository;
 import fpt.sportcentermanagement.modules.user.entity.User;
 import fpt.sportcentermanagement.modules.user.repository.UserRepository;
+import org.springframework.beans.factory.annotation.Autowired;
+import org.springframework.beans.factory.annotation.Value;
 import org.springframework.http.HttpStatus;
 import org.springframework.stereotype.Service;
 import org.springframework.transaction.annotation.Transactional;
 
 import java.time.Instant;
 import java.time.LocalDate;
+import java.time.LocalDateTime;
+import java.time.ZoneId;
 import java.util.ArrayList;
 import java.util.List;
 
@@ -36,6 +40,7 @@ public class ClassScheduleRuleService {
     private final RoomRepository roomRepository;
     private final ClassSessionRepository sessionRepository;
     private final ClassSessionService classSessionService;
+    private final ZoneId centerZone;
 
     public ClassScheduleRuleService(
             ClassScheduleRuleRepository ruleRepository,
@@ -44,12 +49,26 @@ public class ClassScheduleRuleService {
             RoomRepository roomRepository,
             ClassSessionRepository sessionRepository,
             ClassSessionService classSessionService) {
+        this(ruleRepository, sportClassRepository, userRepository, roomRepository, sessionRepository,
+                classSessionService, "Asia/Ho_Chi_Minh");
+    }
+
+    @Autowired
+    public ClassScheduleRuleService(
+            ClassScheduleRuleRepository ruleRepository,
+            SportClassRepository sportClassRepository,
+            UserRepository userRepository,
+            RoomRepository roomRepository,
+            ClassSessionRepository sessionRepository,
+            ClassSessionService classSessionService,
+            @Value("${app.center.time-zone:Asia/Ho_Chi_Minh}") String centerTimeZone) {
         this.ruleRepository = ruleRepository;
         this.sportClassRepository = sportClassRepository;
         this.userRepository = userRepository;
         this.roomRepository = roomRepository;
         this.sessionRepository = sessionRepository;
         this.classSessionService = classSessionService;
+        this.centerZone = ZoneId.of(centerTimeZone);
     }
 
     @Transactional(readOnly = true)
@@ -111,6 +130,10 @@ public class ClassScheduleRuleService {
         if (toDate.isAfter(fromDate.plusDays(90))) {
             throw new BusinessException(HttpStatus.BAD_REQUEST, "Generation window cannot exceed 90 days");
         }
+        LocalDateTime now = LocalDateTime.now(centerZone);
+        if (toDate.isBefore(now.toLocalDate())) {
+            throw new BusinessException(HttpStatus.BAD_REQUEST, "toDate must not be in the past");
+        }
         LocalDate effectiveStart = fromDate.isBefore(rule.getEffectiveFrom()) ? rule.getEffectiveFrom() : fromDate;
         LocalDate effectiveEnd = rule.getEffectiveUntil() != null && toDate.isAfter(rule.getEffectiveUntil())
                 ? rule.getEffectiveUntil()
@@ -124,6 +147,9 @@ public class ClassScheduleRuleService {
         int capacity = Math.min(sportClass.getMaxCapacity(), room.getCapacity());
         for (LocalDate date = effectiveStart; !date.isAfter(effectiveEnd); date = date.plusDays(1)) {
             if (date.getDayOfWeek() != rule.getDayOfWeek()) {
+                continue;
+            }
+            if (!LocalDateTime.of(date, rule.getStartTime()).isAfter(now)) {
                 continue;
             }
             if (sessionRepository.existsBySportClassIdAndSessionDateAndStartTimeAndDeletedAtIsNull(

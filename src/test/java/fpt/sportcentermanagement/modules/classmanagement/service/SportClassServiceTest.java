@@ -86,7 +86,9 @@ class SportClassServiceTest {
         session.setStatus(ClassSessionStatus.SCHEDULED);
 
         when(sportClassRepository.findByIdForUpdateAndDeletedAtIsNull(1L)).thenReturn(Optional.of(sportClass));
-        when(disciplineRepository.findByIdAndDeletedAtIsNull(2L)).thenReturn(Optional.of(discipline));
+        org.mockito.Mockito.lenient()
+                .when(disciplineRepository.findByIdAndDeletedAtIsNull(2L))
+                .thenReturn(Optional.of(discipline));
         when(sessionRepository.findUpcomingSessionsForSportClassForUpdate(
                 1L, ClassSessionStatus.SCHEDULED, LocalDate.now(ZoneId.of("Asia/Ho_Chi_Minh"))
         )).thenReturn(List.of(session));
@@ -122,5 +124,14 @@ class SportClassServiceTest {
         assertThat(session.getCurrentBookings()).isEqualTo(1);
         verify(sessionRepository).save(session);
         verify(sportClassRepository).save(sportClass);
+    }
+
+    @Test
+    void rejectsDeletingSportClassWithUpcomingScheduledSessions() {
+        assertThatThrownBy(() -> service.delete(1L))
+                .isInstanceOfSatisfying(BusinessException.class, exception ->
+                        assertThat(exception.getStatus()).isEqualTo(HttpStatus.CONFLICT));
+
+        verify(sportClassRepository, never()).save(any(SportClass.class));
     }
 }
