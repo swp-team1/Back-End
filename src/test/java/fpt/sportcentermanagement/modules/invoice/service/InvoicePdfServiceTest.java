@@ -3,6 +3,7 @@ package fpt.sportcentermanagement.modules.invoice.service;
 import com.lowagie.text.pdf.BaseFont;
 import com.lowagie.text.pdf.PdfReader;
 import com.lowagie.text.pdf.parser.PdfTextExtractor;
+import fpt.sportcentermanagement.common.enums.PackageType;
 import fpt.sportcentermanagement.common.enums.PaymentMethod;
 import fpt.sportcentermanagement.common.enums.PaymentProvider;
 import fpt.sportcentermanagement.common.enums.PaymentStatus;
@@ -72,10 +73,42 @@ class InvoicePdfServiceTest {
 
         try (PdfReader reader = new PdfReader(pdfBytes)) {
             String text = new PdfTextExtractor(reader).getTextFromPage(1);
+            assertThat(text).contains("SportCore");
             assertThat(text).contains("Nguyễn Thị Ánh Tuyết");
             assertThat(text).contains("Gói Tập Thể Hình Đặc Biệt Ưu Đãi");
             assertThat(text).contains("Sessions Included").contains("5");
             assertThat(text).contains("Payment Confirmed By").contains("SEPAY (online gateway)");
+            assertThat(text).contains("Payment Status").contains("PAID");
+            // Embedded SportCore logo XObject should be present on page 1.
+            var resources = reader.getPageN(1).getAsDict(com.lowagie.text.pdf.PdfName.RESOURCES);
+            assertThat(resources.getAsDict(com.lowagie.text.pdf.PdfName.XOBJECT)).isNotNull();
+        }
+    }
+
+    @Test
+    void ptPackageAndNullOptionalFieldsRenderSafely() throws Exception {
+        MemberSubscription sub = new MemberSubscription();
+        sub.setPackageTypeAtPurchase(PackageType.PERSONAL_TRAINING);
+        sub.setSessionDurationMinutesAtPurchase(60);
+        sub.setSessionLimitAtPurchase(10);
+
+        Payment payment = new Payment();
+        payment.setMethod(PaymentMethod.CASH);
+        payment.setStatus(PaymentStatus.REFUNDED);
+        payment.setSubscription(sub);
+
+        Invoice invoice = new Invoice();
+        invoice.setInvoiceNumber("INV-000000000100");
+        invoice.setMembershipPackageName("Gói PT 1-1 10 Buổi");
+        invoice.setPayment(payment);
+
+        byte[] pdfBytes = invoicePdfService.exportInvoicePdf(invoice);
+        try (PdfReader reader = new PdfReader(pdfBytes)) {
+            String text = new PdfTextExtractor(reader).getTextFromPage(1);
+            assertThat(text).contains("Personal Training (PT 1-1)");
+            assertThat(text).contains("60 minutes/session");
+            assertThat(text).contains("REFUNDED");
+            assertThat(text).contains("Cash (At Counter)");
         }
     }
 }

@@ -12,12 +12,12 @@ public interface InvoiceRepository extends JpaRepository<Invoice, Long> {
     Optional<Invoice> findByInvoiceNumber(String invoiceNumber);
 
     @EntityGraph(attributePaths = {
-            "payment", "payment.subscription", "payment.subscription.member", "payment.subscription.membershipPackage"
+            "payment", "payment.receivedBy", "payment.subscription", "payment.subscription.member", "payment.subscription.membershipPackage"
     })
     Optional<Invoice> findByPaymentId(Long paymentId);
 
     @EntityGraph(attributePaths = {
-            "payment", "payment.subscription", "payment.subscription.member", "payment.subscription.membershipPackage"
+            "payment", "payment.receivedBy", "payment.subscription", "payment.subscription.member", "payment.subscription.membershipPackage"
     })
     Optional<Invoice> findDetailedById(Long id);
 
