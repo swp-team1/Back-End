@@ -9,6 +9,21 @@
 
 BEGIN;
 
+\if :{?demo_date}
+\else
+\set demo_date ''
+\endif
+
+-- Store resolved anchor date/time for all sections (uses demo_date if provided, else current VN time)
+CREATE TEMP TABLE _seed_anchor AS
+SELECT
+    COALESCE(
+        NULLIF(:'demo_date', '')::date,
+        (NOW() AT TIME ZONE 'Asia/Ho_Chi_Minh')::date
+    ) AS today_vn,
+    (NULLIF(:'demo_date', '') IS NOT NULL) AS is_pinned_date,
+    (NOW() AT TIME ZONE 'Asia/Ho_Chi_Minh') AS local_now;
+
 -- 1. Clean slate with deterministic IDs
 TRUNCATE TABLE
     ai_messages,
@@ -99,30 +114,30 @@ INSERT INTO member_subscriptions (
 )
 VALUES
     -- Member #5 (member@sportcore.vn): ACTIVE Group + ACTIVE PT 1-1 in parallel!
-    (1,  5,  1, 'ACTIVE',          ((NOW() AT TIME ZONE 'Asia/Ho_Chi_Minh')::date - 5),  ((NOW() AT TIME ZONE 'Asia/Ho_Chi_Minh')::date + 24), 10, 1200000.00, 30, 15,   NOW() - INTERVAL '5 days',  'GROUP_CLASS',       NULL, NOW() - INTERVAL '5 days',  NOW()),
-    (2,  5,  3, 'ACTIVE',          ((NOW() AT TIME ZONE 'Asia/Ho_Chi_Minh')::date - 4),  ((NOW() AT TIME ZONE 'Asia/Ho_Chi_Minh')::date + 55), 6,  4500000.00, 60, 10,   NOW() - INTERVAL '4 days',  'PERSONAL_TRAINING', 60,   NOW() - INTERVAL '4 days',  NOW()),
+    (1,  5,  1, 'ACTIVE',          ((SELECT today_vn FROM _seed_anchor) - 5),  ((SELECT today_vn FROM _seed_anchor) + 24), 10, 1200000.00, 30, 15,   NOW() - INTERVAL '5 days',  'GROUP_CLASS',       NULL, NOW() - INTERVAL '5 days',  NOW()),
+    (2,  5,  3, 'ACTIVE',          ((SELECT today_vn FROM _seed_anchor) - 4),  ((SELECT today_vn FROM _seed_anchor) + 55), 6,  4500000.00, 60, 10,   NOW() - INTERVAL '4 days',  'PERSONAL_TRAINING', 60,   NOW() - INTERVAL '4 days',  NOW()),
 
     -- Member #6 (member.expiring@sportcore.vn): NEAR-EXPIRY Group (expires in +2 days, 2 sessions left -> demo RENEWAL!)
-    (3,  6,  1, 'ACTIVE',          ((NOW() AT TIME ZONE 'Asia/Ho_Chi_Minh')::date - 27), ((NOW() AT TIME ZONE 'Asia/Ho_Chi_Minh')::date + 2),  2,  1200000.00, 30, 15,   NOW() - INTERVAL '27 days', 'GROUP_CLASS',       NULL, NOW() - INTERVAL '27 days', NOW()),
+    (3,  6,  1, 'ACTIVE',          ((SELECT today_vn FROM _seed_anchor) - 27), ((SELECT today_vn FROM _seed_anchor) + 2),  2,  1200000.00, 30, 15,   NOW() - INTERVAL '27 days', 'GROUP_CLASS',       NULL, NOW() - INTERVAL '27 days', NOW()),
 
     -- Member #7 (member.expired@sportcore.vn): EXPIRED Group (-5 days) + EXPIRED PT (-3 days) -> blocked from booking!
-    (4,  7,  1, 'EXPIRED',         ((NOW() AT TIME ZONE 'Asia/Ho_Chi_Minh')::date - 35), ((NOW() AT TIME ZONE 'Asia/Ho_Chi_Minh')::date - 5),  4,  1200000.00, 30, 15,   NOW() - INTERVAL '35 days', 'GROUP_CLASS',       NULL, NOW() - INTERVAL '35 days', NOW()),
-    (5,  7,  3, 'EXPIRED',         ((NOW() AT TIME ZONE 'Asia/Ho_Chi_Minh')::date - 63), ((NOW() AT TIME ZONE 'Asia/Ho_Chi_Minh')::date - 3),  3,  4500000.00, 60, 10,   NOW() - INTERVAL '63 days', 'PERSONAL_TRAINING', 60,   NOW() - INTERVAL '63 days', NOW()),
+    (4,  7,  1, 'EXPIRED',         ((SELECT today_vn FROM _seed_anchor) - 35), ((SELECT today_vn FROM _seed_anchor) - 5),  4,  1200000.00, 30, 15,   NOW() - INTERVAL '35 days', 'GROUP_CLASS',       NULL, NOW() - INTERVAL '35 days', NOW()),
+    (5,  7,  3, 'EXPIRED',         ((SELECT today_vn FROM _seed_anchor) - 63), ((SELECT today_vn FROM _seed_anchor) - 3),  3,  4500000.00, 60, 10,   NOW() - INTERVAL '63 days', 'PERSONAL_TRAINING', 60,   NOW() - INTERVAL '63 days', NOW()),
 
     -- Member #8 (member.nosession@sportcore.vn): ACTIVE by date, but 0 REMAINING SESSIONS (both Group & PT)!
-    (6,  8,  1, 'ACTIVE',          ((NOW() AT TIME ZONE 'Asia/Ho_Chi_Minh')::date - 14), ((NOW() AT TIME ZONE 'Asia/Ho_Chi_Minh')::date + 15), 0,  1200000.00, 30, 15,   NOW() - INTERVAL '14 days', 'GROUP_CLASS',       NULL, NOW() - INTERVAL '14 days', NOW()),
-    (7,  8,  3, 'ACTIVE',          ((NOW() AT TIME ZONE 'Asia/Ho_Chi_Minh')::date - 10), ((NOW() AT TIME ZONE 'Asia/Ho_Chi_Minh')::date + 49), 0,  4500000.00, 60, 10,   NOW() - INTERVAL '10 days', 'PERSONAL_TRAINING', 60,   NOW() - INTERVAL '10 days', NOW()),
+    (6,  8,  1, 'ACTIVE',          ((SELECT today_vn FROM _seed_anchor) - 14), ((SELECT today_vn FROM _seed_anchor) + 15), 0,  1200000.00, 30, 15,   NOW() - INTERVAL '14 days', 'GROUP_CLASS',       NULL, NOW() - INTERVAL '14 days', NOW()),
+    (7,  8,  3, 'ACTIVE',          ((SELECT today_vn FROM _seed_anchor) - 10), ((SELECT today_vn FROM _seed_anchor) + 49), 0,  4500000.00, 60, 10,   NOW() - INTERVAL '10 days', 'PERSONAL_TRAINING', 60,   NOW() - INTERVAL '10 days', NOW()),
 
     -- Member #9 (member.pending@sportcore.vn): PENDING_PAYMENT for 2,000 VND SePay package -> demo cancel/switch OR pay counter OR pay SePay QR!
-    (8,  9,  5, 'PENDING_PAYMENT', ((NOW() AT TIME ZONE 'Asia/Ho_Chi_Minh')::date),      ((NOW() AT TIME ZONE 'Asia/Ho_Chi_Minh')::date + 6),  3,  2000.00,    7,  3,    NULL,                       'GROUP_CLASS',       NULL, NOW() - INTERVAL '2 mins',  NOW()),
+    (8,  9,  5, 'PENDING_PAYMENT', ((SELECT today_vn FROM _seed_anchor)),      ((SELECT today_vn FROM _seed_anchor) + 6),  3,  2000.00,    7,  3,    NULL,                       'GROUP_CLASS',       NULL, NOW() - INTERVAL '2 mins',  NOW()),
 
     -- Member #10 (member.reconcile@sportcore.vn): PENDING_PAYMENT blocked by RECONCILIATION_REQUIRED payment!
-    (9,  10, 1, 'PENDING_PAYMENT', ((NOW() AT TIME ZONE 'Asia/Ho_Chi_Minh')::date),      ((NOW() AT TIME ZONE 'Asia/Ho_Chi_Minh')::date + 29), 15, 1200000.00, 30, 15,   NULL,                       'GROUP_CLASS',       NULL, NOW() - INTERVAL '2 hours', NOW()),
+    (9,  10, 1, 'PENDING_PAYMENT', ((SELECT today_vn FROM _seed_anchor)),      ((SELECT today_vn FROM _seed_anchor) + 29), 15, 1200000.00, 30, 15,   NULL,                       'GROUP_CLASS',       NULL, NOW() - INTERVAL '2 hours', NOW()),
 
     -- Member #13 (member.scheduled@sportcore.vn): ACTIVE Unlimited (+3 days) + SCHEDULED Renewal (+4..+93 days) + PENDING_PAYMENT PT with EXPIRED payment!
-    (10, 13, 2, 'ACTIVE',          ((NOW() AT TIME ZONE 'Asia/Ho_Chi_Minh')::date - 86), ((NOW() AT TIME ZONE 'Asia/Ho_Chi_Minh')::date + 3),  NULL, 3200000.00, 90, NULL, NOW() - INTERVAL '86 days', 'GROUP_CLASS',       NULL, NOW() - INTERVAL '86 days', NOW()),
-    (11, 13, 1, 'SCHEDULED',       ((NOW() AT TIME ZONE 'Asia/Ho_Chi_Minh')::date + 4),  ((NOW() AT TIME ZONE 'Asia/Ho_Chi_Minh')::date + 33), 15,   1200000.00, 30, 15,   NOW() - INTERVAL '1 day',   'GROUP_CLASS',       NULL, NOW() - INTERVAL '1 day',   NOW()),
-    (12, 13, 3, 'PENDING_PAYMENT', ((NOW() AT TIME ZONE 'Asia/Ho_Chi_Minh')::date),      ((NOW() AT TIME ZONE 'Asia/Ho_Chi_Minh')::date + 59), 10,   4500000.00, 60, 10,   NULL,                       'PERSONAL_TRAINING', 60,   NOW() - INTERVAL '35 mins', NOW());
+    (10, 13, 2, 'ACTIVE',          ((SELECT today_vn FROM _seed_anchor) - 86), ((SELECT today_vn FROM _seed_anchor) + 3),  NULL, 3200000.00, 90, NULL, NOW() - INTERVAL '86 days', 'GROUP_CLASS',       NULL, NOW() - INTERVAL '86 days', NOW()),
+    (11, 13, 1, 'SCHEDULED',       ((SELECT today_vn FROM _seed_anchor) + 4),  ((SELECT today_vn FROM _seed_anchor) + 33), 15,   1200000.00, 30, 15,   NOW() - INTERVAL '1 day',   'GROUP_CLASS',       NULL, NOW() - INTERVAL '1 day',   NOW()),
+    (12, 13, 3, 'PENDING_PAYMENT', ((SELECT today_vn FROM _seed_anchor)),      ((SELECT today_vn FROM _seed_anchor) + 59), 10,   4500000.00, 60, 10,   NULL,                       'PERSONAL_TRAINING', 60,   NOW() - INTERVAL '35 mins', NOW());
 
 -- ============================================================================
 -- 5. PAYMENTS & INVOICES (Rich spread for Reports + Pending/Expired/Reconcile)
@@ -143,8 +158,12 @@ VALUES
     (6,  10, 3200000.00, 'BANK_TRANSFER', NULL,    'PAID',                    NULL,           NULL, 'demo-pay-06', 2,  2,    NOW() - INTERVAL '12 days', NULL,                       NULL,                       NULL,                                                                          NOW() - INTERVAL '12 days', NOW() - INTERVAL '12 days'),
     (7,  11, 1200000.00, 'ONLINE',        'SEPAY', 'PAID',                    'FT2635000007', NULL, 'demo-pay-07', 13, NULL, NOW() - INTERVAL '1 day',   NULL,                       NULL,                       NULL,                                                                          NOW() - INTERVAL '1 day',   NOW() - INTERVAL '1 day'),
 
-    -- Payment #8: PENDING SePay (2,000 VND, valid for 15 mins) for Member #9 (Sub #8) -> live SePay OR cancel/switch demo!
-    (8,  8,  2000.00,    'ONLINE',        'SEPAY', 'PENDING',                 'DH8', 'https://qr.sepay.vn/img?acc=962470944678917&bank=BIDV&amount=2000&des=DH8&template=compact', 'demo-pay-08', 9,  NULL, NULL, NOW() + INTERVAL '15 mins', NULL, NULL, NOW() - INTERVAL '1 min', NOW()),
+    -- Payment #8: PENDING SePay (2,000 VND) for Member #9 (Sub #8) -> live SePay OR cancel/switch demo!
+    (8,  8,  2000.00,    'ONLINE',        'SEPAY', 'PENDING',                 'DH8', 'https://qr.sepay.vn/img?acc=962470944678917&bank=BIDV&amount=2000&des=DH8&template=compact', 'demo-pay-08', 9,  NULL, NULL,
+     CASE WHEN (SELECT is_pinned_date FROM _seed_anchor)
+          THEN (((SELECT today_vn FROM _seed_anchor)::timestamp + TIME '23:59:59') AT TIME ZONE 'Asia/Ho_Chi_Minh')
+          ELSE NOW() + INTERVAL '15 mins'
+     END, NULL, NULL, NOW() - INTERVAL '1 min', NOW()),
 
     -- Payment #9: RECONCILIATION_REQUIRED for Member #10 (Sub #9) -> blocks new checkout, offline payment & sub cancel!
     (9,  9,  1200000.00, 'ONLINE',        'SEPAY', 'RECONCILIATION_REQUIRED', 'FT-LATE-0009', NULL, 'demo-pay-09', 10, NULL, NULL, NOW() - INTERVAL '1 hour',  NOW() - INTERVAL '90 mins', 'Cancelled | Late SePay confirmation received; refund required',                NOW() - INTERVAL '2 hours', NOW() - INTERVAL '50 mins'),
@@ -187,26 +206,26 @@ VALUES
     (3, 'Pilates Nhóm Nhỏ VIP',  'Lớp nhóm nhỏ 2 học viên kèm sát kỹ thuật từng động tác.', 3, 2,  TRUE, NOW() - INTERVAL '30 days', NOW(), NULL),
     (4, 'HIIT Toàn Thân 45p',    'Đốt cháy calo tối đa với tổ hợp bài tập toàn thân.',      4, 15, TRUE, NOW() - INTERVAL '30 days', NOW(), NULL);
 
--- Dynamic < 12h slot helper: always 2..8 hours from now in Asia/Ho_Chi_Minh, with start_time <= 21:00 and end_time = start_time + 1h
-WITH tz AS (
-    SELECT (NOW() AT TIME ZONE 'Asia/Ho_Chi_Minh') AS local_now
-),
-slots AS (
+-- Dynamic < 12h slot helper: uses 15:00-16:00 on pinned demo date (ideal for Sunday morning demo), or +3h from current VN hour
+WITH slots AS (
     SELECT
-        local_now::date AS today_vn,
+        today_vn,
         CASE
+            WHEN is_pinned_date THEN today_vn
             WHEN EXTRACT(HOUR FROM local_now) <= 18 THEN local_now::date
             ELSE (local_now::date + 1)
         END AS soon_date,
         CASE
+            WHEN is_pinned_date THEN TIME '15:00:00'
             WHEN EXTRACT(HOUR FROM local_now) <= 18 THEN make_time((EXTRACT(HOUR FROM local_now)::int + 3), 0, 0)
             ELSE TIME '06:00:00'
         END AS soon_start,
         CASE
+            WHEN is_pinned_date THEN TIME '16:00:00'
             WHEN EXTRACT(HOUR FROM local_now) <= 18 THEN make_time((EXTRACT(HOUR FROM local_now)::int + 4), 0, 0)
             ELSE TIME '07:00:00'
         END AS soon_end
-    FROM tz
+    FROM _seed_anchor
 )
 INSERT INTO class_sessions (
     id, sport_class_id, schedule_rule_id, coach_id, substitute_coach_id, room_id,
@@ -286,13 +305,8 @@ VALUES
 -- ============================================================================
 -- 8. PERSONAL TRAINING 1-1: COACH AVAILABILITIES & PT BOOKINGS
 -- ============================================================================
-WITH tz AS (
-    SELECT (NOW() AT TIME ZONE 'Asia/Ho_Chi_Minh') AS local_now
-),
-slots AS (
-    SELECT
-        local_now::date AS today_vn
-    FROM tz
+WITH slots AS (
+    SELECT today_vn FROM _seed_anchor
 )
 INSERT INTO coach_availabilities (id, coach_id, available_date, start_time, end_time, created_at, updated_at, deleted_at)
 SELECT * FROM (
@@ -307,8 +321,8 @@ SELECT * FROM (
     UNION ALL
     SELECT 5, 3, (today_vn + 3), TIME '13:00:00', TIME '18:00:00', NOW() - INTERVAL '5 days', NOW(), NULL FROM slots
     UNION ALL
-    -- Coach #4 (Trần Bảo Long) available today, +1, +2, +3 days
-    SELECT 6, 4, today_vn,       TIME '10:00:00', TIME '16:00:00', NOW() - INTERVAL '5 days', NOW(), NULL FROM slots
+    -- Coach #4 (Trần Bảo Long) available today (06:00-20:00 so 06:30 PT session is valid), +2, +3 days
+    SELECT 6, 4, today_vn,       TIME '06:00:00', TIME '20:00:00', NOW() - INTERVAL '5 days', NOW(), NULL FROM slots
     UNION ALL
     SELECT 7, 4, (today_vn + 2), TIME '09:00:00', TIME '12:00:00', NOW() - INTERVAL '5 days', NOW(), NULL FROM slots
     UNION ALL
@@ -317,29 +331,29 @@ SELECT * FROM (
     SELECT 9, 4, (today_vn + 3), TIME '09:00:00', TIME '12:00:00', NOW() - INTERVAL '5 days', NOW(), NULL FROM slots
 ) a;
 
-WITH tz AS (
-    SELECT (NOW() AT TIME ZONE 'Asia/Ho_Chi_Minh') AS local_now
-),
-slots AS (
+WITH slots AS (
     SELECT
-        local_now::date AS today_vn,
+        today_vn,
         CASE
+            WHEN is_pinned_date THEN today_vn
             WHEN EXTRACT(HOUR FROM local_now) <= 19 THEN local_now::date
             ELSE (local_now::date + 1)
         END AS pt_soon_date,
         CASE
+            WHEN is_pinned_date THEN TIME '16:00:00'
             WHEN EXTRACT(HOUR FROM local_now) = 5  THEN TIME '10:00:00'
             WHEN EXTRACT(HOUR FROM local_now) <= 18 THEN make_time((EXTRACT(HOUR FROM local_now)::int + 4), 0, 0)
             WHEN EXTRACT(HOUR FROM local_now) = 19 THEN TIME '22:00:00'
             ELSE TIME '07:00:00'
         END AS pt_soon_start,
         CASE
+            WHEN is_pinned_date THEN TIME '17:00:00'
             WHEN EXTRACT(HOUR FROM local_now) = 5  THEN TIME '11:00:00'
             WHEN EXTRACT(HOUR FROM local_now) <= 18 THEN make_time((EXTRACT(HOUR FROM local_now)::int + 5), 0, 0)
             WHEN EXTRACT(HOUR FROM local_now) = 19 THEN TIME '23:00:00'
             ELSE TIME '08:00:00'
         END AS pt_soon_end
-    FROM tz
+    FROM _seed_anchor
 )
 INSERT INTO pt_bookings (
     id, member_id, coach_id, subscription_id, created_by_id, cancelled_by_id,
@@ -351,8 +365,8 @@ SELECT * FROM (
     -- #1: Past COMPLETED PT booking (-2 days)
     SELECT 1, 5, 3, 2, 5, NULL::bigint, (today_vn - 2), TIME '15:00:00', TIME '16:00:00', 'COMPLETED', 'DEDUCTED', NOW() - INTERVAL '4 days', NOW() - INTERVAL '2 days', NULL::timestamptz, NULL::varchar, 'Tập cơ lưng và đánh giá chỉ số InBody.', NOW() - INTERVAL '4 days', NOW() FROM slots
     UNION ALL
-    -- #2: TODAY PT booking with Coach #4 -> Coach #4 marks COMPLETED or NO_SHOW (forfeits credit)!
-    SELECT 2, 5, 4, 2, 5, NULL::bigint, today_vn,       TIME '10:30:00', TIME '11:30:00', 'CONFIRMED', 'DEDUCTED', NOW() - INTERVAL '2 days', NULL::timestamptz,         NULL::timestamptz, NULL::varchar, 'Buổi PT hôm nay - dùng để HLV đánh dấu Hoàn thành hoặc Vắng mặt.', NOW() - INTERVAL '2 days', NOW() FROM slots
+    -- #2: TODAY early-morning PT booking (06:30-07:30) with Coach #4 -> ALWAYS started so Coach #4 can mark COMPLETED or NO_SHOW even at 8AM demo!
+    SELECT 2, 5, 4, 2, 5, NULL::bigint, today_vn,       TIME '06:30:00', TIME '07:30:00', 'CONFIRMED', 'DEDUCTED', NOW() - INTERVAL '2 days', NULL::timestamptz,         NULL::timestamptz, NULL::varchar, 'Buổi PT hôm nay - dùng để HLV đánh dấu Hoàn thành hoặc Vắng mặt.', NOW() - INTERVAL '2 days', NOW() FROM slots
     UNION ALL
     -- #3: SOON (< 12h) PT booking with Coach #3 -> Member/Receptionist BLOCKED from cancelling, Coach/Manager CAN cancel & refund!
     SELECT 3, 5, 3, 2, 5, NULL::bigint, pt_soon_date,   pt_soon_start,   pt_soon_end,     'CONFIRMED', 'DEDUCTED', NOW() - INTERVAL '2 days', NULL::timestamptz,         NULL::timestamptz, NULL::varchar, 'Buổi PT cận giờ (<12h) - demo chặn Member hủy nhưng HLV/Manager hủy hoàn lượt.', NOW() - INTERVAL '2 days', NOW() FROM slots
@@ -366,12 +380,12 @@ SELECT * FROM (
 -- ============================================================================
 INSERT INTO training_plans (id, coach_id, created_by, member_id, sport_class_id, title, description, goal, start_date, end_date, status, created_at, updated_at, deleted_at)
 VALUES
-    (1, 3, 3, 5, NULL, 'Giáo án Tăng cơ & Sức bền 4 tuần', 'Kết hợp Yoga phục hồi, tập core và chạy biến tốc 3 buổi/tuần.', 'Giảm 2kg mỡ, hoàn thành 5km dưới 28 phút', ((NOW() AT TIME ZONE 'Asia/Ho_Chi_Minh')::date - 7), ((NOW() AT TIME ZONE 'Asia/Ho_Chi_Minh')::date + 21), 'ACTIVE', NOW() - INTERVAL '7 days', NOW(), NULL);
+    (1, 3, 3, 5, NULL, 'Giáo án Tăng cơ & Sức bền 4 tuần', 'Kết hợp Yoga phục hồi, tập core và chạy biến tốc 3 buổi/tuần.', 'Giảm 2kg mỡ, hoàn thành 5km dưới 28 phút', ((SELECT today_vn FROM _seed_anchor) - 7), ((SELECT today_vn FROM _seed_anchor) + 21), 'ACTIVE', NOW() - INTERVAL '7 days', NOW(), NULL);
 
 INSERT INTO training_plan_assignments (id, training_plan_id, member_id, title, description, due_date, status, completed_at, created_at, updated_at)
 VALUES
-    (1, 1, 5, 'Tuần 1: Plank 3x60s + Squat 4x15', 'Giữ lưng thẳng, nghỉ 60 giây giữa mỗi hiệp.', ((NOW() AT TIME ZONE 'Asia/Ho_Chi_Minh')::date - 1), 'COMPLETED',   NOW() - INTERVAL '1 day', NOW() - INTERVAL '7 days', NOW()),
-    (2, 1, 5, 'Tuần 2: Chạy bộ 3km + Giãn cơ',  'Nhịp tim vùng 2, khởi động kỹ cổ chân.',       ((NOW() AT TIME ZONE 'Asia/Ho_Chi_Minh')::date + 3), 'IN_PROGRESS', NULL,                     NOW() - INTERVAL '2 days', NOW());
+    (1, 1, 5, 'Tuần 1: Plank 3x60s + Squat 4x15', 'Giữ lưng thẳng, nghỉ 60 giây giữa mỗi hiệp.', ((SELECT today_vn FROM _seed_anchor) - 1), 'COMPLETED',   NOW() - INTERVAL '1 day', NOW() - INTERVAL '7 days', NOW()),
+    (2, 1, 5, 'Tuần 2: Chạy bộ 3km + Giãn cơ',  'Nhịp tim vùng 2, khởi động kỹ cổ chân.',       ((SELECT today_vn FROM _seed_anchor) + 3), 'IN_PROGRESS', NULL,                     NOW() - INTERVAL '2 days', NOW());
 
 INSERT INTO training_records (id, training_plan_id, member_id, coach_id, class_session_id, result, coach_comment, progress_note, created_at, updated_at)
 VALUES

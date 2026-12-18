@@ -1,7 +1,8 @@
 param(
     [string]$ContainerName = "sports-center-db",
     [string]$Database = "sports_center",
-    [string]$Username = "postgres"
+    [string]$Username = "postgres",
+    [string]$DemoDate = ""
 )
 
 $ErrorActionPreference = "Stop"
@@ -19,7 +20,10 @@ if (-not $running) {
 }
 
 Write-Host "Applying full demo seed to $ContainerName/$Database..." -ForegroundColor Cyan
-Get-Content -Path $sqlFile -Raw -Encoding UTF8 | docker exec -i $ContainerName psql -v ON_ERROR_STOP=1 -U $Username -d $Database
+if ($DemoDate) {
+    Write-Host "Pinned DemoDate: $DemoDate" -ForegroundColor Yellow
+}
+Get-Content -Path $sqlFile -Raw -Encoding UTF8 | docker exec -i $ContainerName psql -v ON_ERROR_STOP=1 -v demo_date="$DemoDate" -U $Username -d $Database
 if ($LASTEXITCODE -ne 0) {
     throw "Seed execution failed with exit code $LASTEXITCODE"
 }
