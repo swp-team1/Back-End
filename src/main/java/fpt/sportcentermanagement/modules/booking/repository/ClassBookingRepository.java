@@ -80,15 +80,16 @@ public interface ClassBookingRepository extends JpaRepository<ClassBooking, Long
     );
 
     @Query("""
-            select distinct booking.member
+            select distinct member
             from ClassBooking booking
+            join booking.member member
             where booking.classSession.sportClass.id = :sportClassId
               and booking.status = :status
               and booking.deletedAt is null
               and booking.classSession.deletedAt is null
-              and booking.member.deletedAt is null
-              and booking.member.role = fpt.sportcentermanagement.common.enums.UserRole.MEMBER
-            order by booking.member.fullName asc, booking.member.id asc
+              and member.deletedAt is null
+              and member.role = fpt.sportcentermanagement.common.enums.UserRole.MEMBER
+            order by member.fullName asc, member.id asc
             """)
     List<User> findDistinctMembersBySportClassAndStatus(
             @Param("sportClassId") Long sportClassId,

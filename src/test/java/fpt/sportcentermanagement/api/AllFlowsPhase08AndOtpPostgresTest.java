@@ -152,7 +152,18 @@ class AllFlowsPhase08AndOtpPostgresTest extends PostgresApiTestSupport {
                 HttpMethod.GET, "/api/v1/attendance/me", memberToken, null, 200
         ).path("data").size()).isEqualTo(1);
 
-        // 4. Training Plan, Assignment, Progress Update, Record
+        // 4. Training Plan, Coach Member Lookup, Assignment, Progress Update, Record
+        JsonNode allCoachMembers = exchange(
+                HttpMethod.GET, "/api/v1/training/members", coachToken, null, 200
+        ).path("data");
+        assertThat(allCoachMembers.size()).isGreaterThanOrEqualTo(1);
+        JsonNode classCoachMembers = exchange(
+                HttpMethod.GET, "/api/v1/training/members?sportClassId=" + classId, coachToken, null, 200
+        ).path("data");
+        assertThat(classCoachMembers.size()).isEqualTo(1);
+        assertThat(classCoachMembers.get(0).path("id").asLong()).isEqualTo(memberId);
+        exchange(HttpMethod.GET, "/api/v1/training/members", memberToken, null, 403);
+
         long planId = exchange(
                 HttpMethod.POST, "/api/v1/training/plans", coachToken,
                 Map.of(
